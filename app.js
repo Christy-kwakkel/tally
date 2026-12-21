@@ -13,7 +13,7 @@ const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 864e5);
 const monday = (s) => addDays(s, -dow(s));
 const fmt = (s, o) => parse(s).toLocaleDateString('en-GB', o);
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const COLORS = ['#c8553d', '#5b7a4a', '#d49b2a', '#2f7f86', '#7d4a6d', '#3d5a80'];
+const COLORS = ['#c8553d', '#e07b39', '#d49b2a', '#8c8c3a', '#5b7a4a', '#3fa58a', '#2f7f86', '#4a90c9', '#3d5a80', '#8266c4', '#7d4a6d', '#c2547f', '#8a6a52', '#5c6670'];
 
 // ---------- store ----------
 // Every record is one item: { id, kind, data, deleted, updated_at, dirty }.
@@ -49,6 +49,15 @@ function streak(h) {
   }
   return n;
 }
+function longest(h) {
+  let run = 0, best = 0;
+  for (let d = h.data.created, t = today(); d <= t; d = addDays(d, 1)) {
+    if (!planned(h, d)) continue;
+    if (isDone(h.id, d)) best = Math.max(best, ++run); else if (d < t) run = 0;
+  }
+  return best;
+}
+const totalDone = (h) => all('check').filter((c) => c.id.startsWith(`check:${h.id}:`)).length;
 function rate(from, to, only) {
   let total = 0, done = 0;
   for (const h of only ? [only] : habits())
@@ -86,6 +95,7 @@ const todoRow = (t) => {
 let weekOffset = 0;
 function render() {
   const t = today();
+  document.body.classList.toggle('week', weekOpen() && !!cal);
   $('#weekday').textContent = fmt(t, { weekday: 'long' });
   $('#date').textContent = fmt(t, { day: 'numeric', month: 'long' });
   renderToday(t); renderHabits(t); renderTodos(); renderGoals(); renderStats(t); renderChrome();
@@ -112,7 +122,7 @@ function renderToday(t) {
         <span class="txt">${esc(h.data.name)}</span><span class="due">${streak(h) ? streak(h) + ' day streak' : ''}</span></div>`).join('') : ''}
       ${dueNow.length ? `<div class="label">Due</div>` + dueNow.map(todoRow).join('') : ''}
     </div>
-    <div class="label">Agenda</div>${agendaHtml(t)}`;
+    <div class="label agenda-head"><span>Agenda</span>${cal ? `<button data-a="agenda" aria-expanded="${weekOpen()}">${weekOpen() ? 'Just today ▴' : 'Show 7 days ▾'}</button>` : ''}</div>${agendaHtml(t)}`;
 }
 
 function renderHabits(t) {
@@ -143,8 +153,9 @@ function renderGoals() {
   $('#goals-body').innerHTML = gs.map((g) => {
     const p = goalPct(g), d = dueText(g.data.due), ms = g.data.milestones || [];
     return `<div class="goal ${p >= 100 ? 'done' : ''}">
-      <div class="goal-top"><button data-a="edit" data-kind="goal" data-id="${g.id}">${esc(g.data.title)}</button>
-        ${d.t ? `<span class="${d.late && p < 100 ? 'late' : ''}">${p >= 100 ? 'done' : d.t}</span>` : ''}</div>
+      <div class="goal-top"><h3>${esc(g.data.title)}</h3>
+        ${d.t ? `<span class="${d.late && p < 100 ? 'late' : ''}">${p >= 100 ? 'done' : d.t}</span>` : ''}
+        <button class="edit" data-a="edit" data-kind="goal" data-id="${g.id}" aria-label="Edit goal ${esc(g.data.title)}">✎ Edit</button></div>
       <div class="bar"><i style="width:${p}%;${p >= 100 ? '--c:var(--ok)' : ''}"></i></div>
       ${ms.length ? ms.map((m) => `<div class="row ${m.done ? 'done' : ''}">
           <button class="tick ${m.done ? 'on' : ''}" data-a="ms" data-id="${g.id}" data-m="${m.id}" aria-label="Toggle milestone"></button><span class="txt">${esc(m.text)}</span></div>`).join('')
@@ -175,9 +186,13 @@ function renderStats(t) {
       <div class="stat"><b>${perWeek[7]}</b><span>tasks done this week</span></div>
     </div>
     <div><div class="label">Last 16 weeks</div><div class="heat">${heat}</div></div>
-    <div><div class="label">Per habit, 30 days</div>${hs.length ? hs.map((h) => { const r = rate(addDays(t, -29), t, h); return `<div class="hbar">
-      <span>${esc(h.data.name)}</span><div class="bar"><i style="width:${r.pct || 0}%;--c:${esc(h.data.color)}"></i></div><em>${pc(r)}</em></div>`; }).join('') : '<p class="empty">No habits yet.</p>'}</div>
     <div><div class="label">Tasks done per week</div><div class="cols">${perWeek.map((n, i) => `<div>${n || ''}<i style="height:${(n / max) * 70}%"></i>${fmt(weeks[i], { day: 'numeric', month: 'numeric' })}</div>`).join('')}</div></div>
+    <div class="per"><div class="label">Per habit</div>${hs.length ? `<div class="ptable">
+      <div class="prow phead"><span>Habit</span><span>Last 30 days</span><span>Streak now</span><span>Longest</span><span>Times done</span></div>
+      ${hs.map((h) => { const r = rate(addDays(t, -29), t, h), days = (n) => `${n} day${n === 1 ? '' : 's'}`; return `<div class="prow">
+        <span class="pname"><i style="background:${esc(h.data.color)}"></i>${esc(h.data.name)}</span>
+        <span class="pbar"><div class="bar"><i style="width:${r.pct || 0}%;--c:${esc(h.data.color)}"></i></div><em>${pc(r)}</em></span>
+        <span data-l="Streak now">${days(streak(h))}</span><span data-l="Longest">${days(longest(h))}</span><span data-l="Times done">${totalDone(h)}</span></div>`; }).join('')}</div>` : '<p class="empty">No habits yet.</p>'}</div>
   </div>`;
 }
 
@@ -195,11 +210,11 @@ function openDialog(kind, id) {
     <div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>${actions}`;
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
-    <label class="field"><span>Due</span><input name="due" type="date" value="${esc(d.due)}"></label>
+    <div class="field"><span>Due date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Due date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="check"><input type="checkbox" name="priority" ${d.priority ? 'checked' : ''}> Important</label>${actions}`;
   if (kind === 'goal') form.innerHTML = `<h3>${it ? 'Edit goal' : 'New goal'}</h3>
     <label class="field"><span>Goal</span><input name="title" required maxlength="120" value="${esc(d.title)}" placeholder="e.g. Run 10 km"></label>
-    <label class="field"><span>Target date</span><input name="due" type="date" value="${esc(d.due)}"></label>
+    <div class="field"><span>Target date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Target date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="field"><span>Milestones, one per line (optional)</span><textarea name="ms" placeholder="Leave empty to set progress with a slider">${esc((d.milestones || []).map((m) => m.text).join('\n'))}</textarea></label>${actions}`;
   dlg.showModal();
 }
@@ -229,6 +244,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'delete') { if (confirm('Delete this for good?')) { const it = items[editing.id]; dlg.close(); put(it.kind, it.id, it.data, true); } }
   else if (a === 'todo') { const t = items[id], done = !t.data.done; put('todo', id, { ...t.data, done, doneAt: done ? today() : '' }); }
   else if (a === 'ms') { const g = items[id]; put('goal', id, { ...g.data, milestones: g.data.milestones.map((m) => (m.id === el.dataset.m ? { ...m, done: !m.done } : m)) }); }
+  else if (a === 'agenda') { localStorage.setItem('tally.week', weekOpen() ? '0' : '1'); render(); }
+  else if (a === 'duetoggle') { const i = $('#todo-add').elements.due; i.hidden = !i.hidden; if (i.hidden) i.value = ''; else i.focus(); el.textContent = i.hidden ? '+ date' : 'no date'; }
+  else if (a === 'cleardate') form.elements.due.value = '';
   else if (a === 'signin') signIn();
   else if (a === 'signout') signOut();
   else if (a === 'sync') sync();
@@ -239,7 +257,7 @@ $('#todo-add').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target), title = f.get('title').trim(); if (!title) return;
   put('todo', 'todo:' + uid(), { title, due: f.get('due') || '', priority: false, done: false, doneAt: '' });
-  e.target.reset(); e.target.elements.title.focus();
+  e.target.reset(); e.target.elements.due.hidden = true; e.target.querySelector('.datebtn').textContent = '+ date'; e.target.elements.title.focus();
 });
 
 // ---------- sync (Supabase) ----------
@@ -304,6 +322,7 @@ async function sync() {
 
 // ---------- Google Calendar (read-only agenda) ----------
 let cal = null, calState = '';
+const weekOpen = () => localStorage.getItem('tally.week') === '1';
 try { cal = JSON.parse(localStorage.getItem('tally.cal') || 'null'); } catch { cal = null; }
 async function loadCalendar() {
   const tok = localStorage.getItem('tally.gtoken'); if (!tok || !navigator.onLine) return;
@@ -330,18 +349,17 @@ function agendaHtml(t) {
   const reconnect = `<p class="empty">${cal ? 'Showing the last loaded agenda. ' : ''}<button class="btn ghost" data-a="signin">${user ? 'Reconnect Google Calendar' : 'Sign in with Google'}</button></p>`;
   if (!cal) return localStorage.getItem('tally.gtoken') ? `<p class="empty">Loading your agenda…</p>` : reconnect;
   let out = '';
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < (weekOpen() ? 7 : 1); i++) {
     const d = addDays(t, i);
     const evs = cal.events.filter((e) => e.allDay ? e.start <= d && d < (e.end || addDays(e.start, 1))
       : iso(new Date(e.start)) === d || (i === 0 && iso(new Date(e.start)) < d && e.end && new Date(e.end) > parse(d)))
       .sort((a, b) => (b.allDay - a.allDay) || a.start.localeCompare(b.start));
-    if (!evs.length && i > 0) continue;
-    out += `<div class="day-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmt(d, { weekday: 'long', day: 'numeric', month: 'short' })}</div>` +
+    out += `<div class="day"><div class="day-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</div>` +
       (evs.length ? evs.map((e) => `<a class="ev" ${/^https:\/\//.test(e.link) ? `href="${esc(e.link)}" target="_blank" rel="noopener"` : ''}>
         <time>${e.allDay ? 'all day' : new Date(e.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
-        <span style="--c:${esc(e.color)}">${esc(e.title)}</span></a>`).join('') : `<p class="empty">Nothing scheduled.</p>`);
+        <span style="--c:${esc(e.color)}">${esc(e.title)}</span></a>`).join('') : `<p class="empty">Nothing scheduled.</p>`) + '</div>';
   }
-  return out + (calState === 'expired' || !localStorage.getItem('tally.gtoken') ? reconnect : '');
+  return `<div class="agenda">${out}</div>` + (calState === 'expired' || !localStorage.getItem('tally.gtoken') ? reconnect : '');
 }
 
 // ---------- start ----------

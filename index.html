@@ -50,7 +50,8 @@
     <div class="panel-head"><h2>To-do</h2></div>
     <form id="todo-add" class="quick">
       <input name="title" placeholder="Add a task…" autocomplete="off" required aria-label="New task">
-      <input name="due" type="date" aria-label="Due date">
+      <button type="button" class="datebtn" data-a="duetoggle">+ date</button>
+      <input name="due" type="date" aria-label="Due date (optional)" hidden>
       <button aria-label="Add task">+</button>
     </form>
     <div id="todos-body"></div>
