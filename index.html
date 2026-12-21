@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tally</title>
+<meta name="description" content="Habits, goals, to-dos and today's agenda on one page.">
+<meta name="theme-color" content="#f4efe6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171411" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Hanken+Grotesk:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-tab="today">
+
+<header class="top">
+  <div class="brand">Tally</div>
+  <div class="dateline">
+    <span id="weekday"></span>
+    <h1 id="date"></h1>
+  </div>
+  <div id="sync"></div>
+</header>
+
+<main>
+  <section class="panel" id="today" data-tab="today">
+    <div id="today-body"></div>
+  </section>
+
+  <section class="panel" id="habits" data-tab="habits">
+    <div class="panel-head">
+      <h2>Habits</h2>
+      <div class="weeknav">
+        <button data-a="week" data-n="-1" aria-label="Previous week">‹</button>
+        <span id="week-label"></span>
+        <button data-a="week" data-n="1" aria-label="Next week">›</button>
+      </div>
+      <button class="add" data-a="edit" data-kind="habit">+ Habit</button>
+    </div>
+    <div id="habits-body"></div>
+  </section>
+
+  <section class="panel" id="todos" data-tab="todos">
+    <div class="panel-head"><h2>To-do</h2></div>
+    <form id="todo-add" class="quick">
+      <input name="title" placeholder="Add a task…" autocomplete="off" required aria-label="New task">
+      <input name="due" type="date" aria-label="Due date">
+      <button aria-label="Add task">+</button>
+    </form>
+    <div id="todos-body"></div>
+  </section>
+
+  <section class="panel" id="goals" data-tab="goals">
+    <div class="panel-head">
+      <h2>Goals</h2>
+      <button class="add" data-a="edit" data-kind="goal">+ Goal</button>
+    </div>
+    <div id="goals-body"></div>
+  </section>
+
+  <section class="panel" id="stats" data-tab="stats">
+    <div class="panel-head"><h2>Stats</h2></div>
+    <div id="stats-body"></div>
+  </section>
+</main>
+
+<footer id="foot"></footer>
+
+<nav class="tabs" aria-label="Sections">
+  <button data-a="tab" data-t="today"><i>◐</i>Today</button>
+  <button data-a="tab" data-t="habits"><i>▦</i>Habits</button>
+  <button data-a="tab" data-t="todos"><i>☑</i>To-do</button>
+  <button data-a="tab" data-t="goals"><i>◎</i>Goals</button>
+  <button data-a="tab" data-t="stats"><i>▂▅▇</i>Stats</button>
+</nav>
+
+<dialog id="dlg"><form id="dlg-form" method="dialog"></form></dialog>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,355 @@
+// Tally — habits, goals, to-dos and agenda. No build step: plain ES module.
+const cfg = window.TALLY_CONFIG || {};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- dates (all local, as YYYY-MM-DD strings) ----------
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => iso(new Date());
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+const dow = (s) => (parse(s).getDay() + 6) % 7; // Monday = 0
+const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 864e5);
+const monday = (s) => addDays(s, -dow(s));
+const fmt = (s, o) => parse(s).toLocaleDateString('en-GB', o);
+const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const COLORS = ['#c8553d', '#5b7a4a', '#d49b2a', '#2f7f86', '#7d4a6d', '#3d5a80'];
+
+// ---------- store ----------
+// Every record is one item: { id, kind, data, deleted, updated_at, dirty }.
+// Items sync one by one (newest edit wins), so phone and laptop don't overwrite each other.
+let items = {};
+try { items = JSON.parse(localStorage.getItem('tally.items') || '{}'); } catch { items = {}; }
+const persist = () => localStorage.setItem('tally.items', JSON.stringify(items));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const all = (kind) => Object.values(items).filter((i) => i.kind === kind && !i.deleted);
+function put(kind, id, data, deleted = false) {
+  items[id] = { id, kind, data, deleted, updated_at: new Date().toISOString(), dirty: true };
+  persist(); render(); queueSync();
+}
+
+// ---------- habits ----------
+const habits = () => all('habit').sort((a, b) => a.data.created.localeCompare(b.data.created) || a.id.localeCompare(b.id));
+const checkId = (h, d) => `check:${h}:${d}`;
+const isDone = (h, d) => { const c = items[checkId(h, d)]; return !!c && !c.deleted; };
+const planned = (h, d) => h.data.days.includes(dow(d));
+const scheduled = (h, d) => planned(h, d) && d >= h.data.created;
+function toggleCheck(hid, d) {
+  const h = items[hid]; if (!h) return;
+  const done = isDone(hid, d);
+  if (!done && d < h.data.created) items[hid] = { ...h, data: { ...h.data, created: d }, updated_at: new Date().toISOString(), dirty: true };
+  put('check', checkId(hid, d), { habit: hid, date: d }, done);
+}
+function streak(h) {
+  let d = today(), n = 0;
+  if (!isDone(h.id, d)) d = addDays(d, -1); // today doesn't break a streak until it's over
+  for (let i = 0; i < 2000 && d >= h.data.created; i++, d = addDays(d, -1)) {
+    if (!planned(h, d)) continue;
+    if (isDone(h.id, d)) n++; else break;
+  }
+  return n;
+}
+function rate(from, to, only) {
+  let total = 0, done = 0;
+  for (const h of only ? [only] : habits())
+    for (let d = from; d <= to; d = addDays(d, 1))
+      if (scheduled(h, d)) { total++; if (isDone(h.id, d)) done++; }
+  return { total, done, pct: total ? Math.round((done / total) * 100) : null };
+}
+
+// ---------- goals / todos ----------
+const goalPct = (g) => {
+  const m = g.data.milestones || [];
+  return m.length ? Math.round((m.filter((x) => x.done).length / m.length) * 100) : g.data.percent || 0;
+};
+function dueText(due) {
+  if (!due) return { t: '', late: false };
+  const n = diffDays(due, today());
+  if (n === 0) return { t: 'today', late: false };
+  if (n === 1) return { t: 'tomorrow', late: false };
+  if (n === -1) return { t: 'yesterday', late: true };
+  if (n < 0) return { t: `${-n} days late`, late: true };
+  if (n < 7) return { t: fmt(due, { weekday: 'short' }), late: false };
+  return { t: fmt(due, { day: 'numeric', month: 'short' }), late: false };
+}
+const openTodos = () => all('todo').filter((t) => !t.data.done).sort((a, b) =>
+  (a.data.due || '9999').localeCompare(b.data.due || '9999') || (b.data.priority ? 1 : 0) - (a.data.priority ? 1 : 0) || a.updated_at.localeCompare(b.updated_at));
+const todoRow = (t) => {
+  const d = dueText(t.data.due);
+  return `<div class="row ${t.data.done ? 'done' : ''}">
+    <button class="tick ${t.data.done ? 'on' : ''}" data-a="todo" data-id="${t.id}" aria-label="${t.data.done ? 'Mark not done' : 'Mark done'}"></button>
+    <button class="txt" data-a="edit" data-kind="todo" data-id="${t.id}">${t.data.priority ? '<span class="flag">!</span>' : ''}${esc(t.data.title)}</button>
+    ${d.t && !t.data.done ? `<span class="due ${d.late ? 'late' : ''}">${d.t}</span>` : ''}</div>`;
+};
+
+// ---------- render ----------
+let weekOffset = 0;
+function render() {
+  const t = today();
+  $('#weekday').textContent = fmt(t, { weekday: 'long' });
+  $('#date').textContent = fmt(t, { day: 'numeric', month: 'long' });
+  renderToday(t); renderHabits(t); renderTodos(); renderGoals(); renderStats(t); renderChrome();
+}
+
+function renderToday(t) {
+  const hs = habits().filter((h) => scheduled(h, t));
+  const done = hs.filter((h) => isDone(h.id, t)).length;
+  const C = 2 * Math.PI * 40, frac = hs.length ? done / hs.length : 0;
+  const todos = openTodos(), dueNow = todos.filter((x) => x.data.due && x.data.due <= t);
+  const msg = !hs.length ? 'No habits planned today' : done === hs.length ? 'All habits done.' : `${hs.length - done} habit${hs.length - done > 1 ? 's' : ''} to go`;
+  $('#today-body').innerHTML = `
+    <div class="hero">
+      <svg class="ring" viewBox="0 0 100 100" role="img" aria-label="${done} of ${hs.length} habits done today">
+        <circle class="bg" cx="50" cy="50" r="40"/><circle class="fg" cx="50" cy="50" r="40" transform="rotate(-90 50 50)"
+          stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - frac)}"/>
+        <text x="50" y="58" text-anchor="middle">${done}/${hs.length}</text></svg>
+      <div><p class="big">${msg}</p>
+        <p class="sub">${dueNow.length ? `${dueNow.length} task${dueNow.length > 1 ? 's' : ''} due` : 'Nothing due'} · ${todos.length} open</p></div>
+    </div>
+    <div class="mobile-only">
+      ${hs.length ? `<div class="label">Today's habits</div>` + hs.map((h) => `<div class="row">
+        <button class="tick ${isDone(h.id, t) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${t}" aria-label="Toggle ${esc(h.data.name)}"></button>
+        <span class="txt">${esc(h.data.name)}</span><span class="due">${streak(h) ? streak(h) + ' day streak' : ''}</span></div>`).join('') : ''}
+      ${dueNow.length ? `<div class="label">Due</div>` + dueNow.map(todoRow).join('') : ''}
+    </div>
+    <div class="label">Agenda</div>${agendaHtml(t)}`;
+}
+
+function renderHabits(t) {
+  const start = addDays(monday(t), weekOffset * 7), days = [...Array(7)].map((_, i) => addDays(start, i));
+  $('#week-label').textContent = weekOffset === 0 ? 'This week' : `${fmt(days[0], { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short' })}`;
+  const hs = habits();
+  if (!hs.length) { $('#habits-body').innerHTML = `<p class="empty">No habits yet. Add one and tick it off each day you do it.</p>`; return; }
+  $('#habits-body').innerHTML = `<div class="grid"><span></span>${days.map((d, i) => `<span class="dh ${d === t ? 'now' : ''}">${DAYS[i]}<b>${parse(d).getDate()}</b></span>`).join('')}
+    ${hs.map((h) => { const s = streak(h); return `
+      <button class="hname" data-a="edit" data-kind="habit" data-id="${h.id}"><b>${esc(h.data.name)}</b>
+        <small>${s ? `<em>${s} day streak</em>` : 'no streak yet'}</small></button>
+      ${days.map((d) => planned(h, d)
+        ? `<button class="cell ${isDone(h.id, d) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${d}" ${d > t ? 'disabled' : ''}
+            aria-pressed="${isDone(h.id, d)}" aria-label="${esc(h.data.name)}, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"></button>`
+        : `<button class="cell off" disabled aria-hidden="true" tabindex="-1"></button>`).join('')}`; }).join('')}</div>`;
+}
+
+function renderTodos() {
+  const open = openTodos();
+  const done = all('todo').filter((x) => x.data.done).sort((a, b) => (b.data.doneAt || '').localeCompare(a.data.doneAt || '') || b.updated_at.localeCompare(a.updated_at));
+  $('#todos-body').innerHTML = (open.length ? open.map(todoRow).join('') : `<p class="empty">Nothing open. Add a task above.</p>`) +
+    (done.length ? `<details><summary>Done (${done.length})</summary>${done.slice(0, 30).map(todoRow).join('')}</details>` : '');
+}
+
+function renderGoals() {
+  const gs = all('goal').sort((a, b) => (goalPct(a) >= 100) - (goalPct(b) >= 100) || (a.data.due || '9999').localeCompare(b.data.due || '9999'));
+  if (!gs.length) { $('#goals-body').innerHTML = `<p class="empty">No goals yet. Add one with a deadline and a few milestones.</p>`; return; }
+  $('#goals-body').innerHTML = gs.map((g) => {
+    const p = goalPct(g), d = dueText(g.data.due), ms = g.data.milestones || [];
+    return `<div class="goal ${p >= 100 ? 'done' : ''}">
+      <div class="goal-top"><button data-a="edit" data-kind="goal" data-id="${g.id}">${esc(g.data.title)}</button>
+        ${d.t ? `<span class="${d.late && p < 100 ? 'late' : ''}">${p >= 100 ? 'done' : d.t}</span>` : ''}</div>
+      <div class="bar"><i style="width:${p}%;${p >= 100 ? '--c:var(--ok)' : ''}"></i></div>
+      ${ms.length ? ms.map((m) => `<div class="row ${m.done ? 'done' : ''}">
+          <button class="tick ${m.done ? 'on' : ''}" data-a="ms" data-id="${g.id}" data-m="${m.id}" aria-label="Toggle milestone"></button><span class="txt">${esc(m.text)}</span></div>`).join('')
+        : `<label class="goal-pct"><input type="range" min="0" max="100" step="5" value="${p}" data-goal="${g.id}" aria-label="Progress"><span>${p}%</span></label>`}
+    </div>`;
+  }).join('');
+}
+
+function renderStats(t) {
+  const hs = habits(), w = rate(addDays(t, -6), t), m = rate(addDays(t, -29), t);
+  const best = hs.reduce((n, h) => Math.max(n, streak(h)), 0);
+  const first = addDays(monday(t), -15 * 7);
+  let heat = '';
+  for (let d = first; d <= addDays(monday(t), 6); d = addDays(d, 1)) {
+    if (d > t) { heat += '<i class="none"></i>'; continue; }
+    const r = rate(d, d), l = !r.total || !r.done ? 0 : r.pct < 50 ? 1 : r.pct < 100 ? 2 : 3;
+    heat += `<i data-l="${l}" title="${fmt(d, { day: 'numeric', month: 'short' })}: ${r.done}/${r.total}"></i>`;
+  }
+  const weeks = [...Array(8)].map((_, i) => addDays(monday(t), -(7 - i) * 7));
+  const perWeek = weeks.map((ws) => all('todo').filter((x) => x.data.done && x.data.doneAt >= ws && x.data.doneAt <= addDays(ws, 6)).length);
+  const max = Math.max(1, ...perWeek);
+  const pc = (r) => (r.pct === null ? '–' : r.pct + '%');
+  $('#stats-body').innerHTML = `<div class="stats">
+    <div class="nums">
+      <div class="stat"><b>${pc(w)}</b><span>habits, last 7 days</span></div>
+      <div class="stat"><b>${pc(m)}</b><span>habits, last 30 days</span></div>
+      <div class="stat"><b>${best}</b><span>longest current streak</span></div>
+      <div class="stat"><b>${perWeek[7]}</b><span>tasks done this week</span></div>
+    </div>
+    <div><div class="label">Last 16 weeks</div><div class="heat">${heat}</div></div>
+    <div><div class="label">Per habit, 30 days</div>${hs.length ? hs.map((h) => { const r = rate(addDays(t, -29), t, h); return `<div class="hbar">
+      <span>${esc(h.data.name)}</span><div class="bar"><i style="width:${r.pct || 0}%;--c:${esc(h.data.color)}"></i></div><em>${pc(r)}</em></div>`; }).join('') : '<p class="empty">No habits yet.</p>'}</div>
+    <div><div class="label">Tasks done per week</div><div class="cols">${perWeek.map((n, i) => `<div>${n || ''}<i style="height:${(n / max) * 70}%"></i>${fmt(weeks[i], { day: 'numeric', month: 'numeric' })}</div>`).join('')}</div></div>
+  </div>`;
+}
+
+// ---------- dialogs ----------
+const dlg = $('#dlg'), form = $('#dlg-form');
+let editing = null;
+function openDialog(kind, id) {
+  const it = id ? items[id] : null, d = it?.data || {};
+  editing = { kind, id };
+  const actions = `<div class="actions">${it ? `<button type="button" class="btn danger" data-a="delete">Delete</button>` : ''}<span class="sp"></span>
+    <button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
+  if (kind === 'habit') form.innerHTML = `<h3>${it ? 'Edit habit' : 'New habit'}</h3>
+    <label class="field"><span>Name</span><input name="name" required maxlength="60" value="${esc(d.name)}" placeholder="e.g. Read 20 minutes"></label>
+    <div class="field"><span>On these days</span><div class="picks">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+    <div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>${actions}`;
+  if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
+    <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
+    <label class="field"><span>Due</span><input name="due" type="date" value="${esc(d.due)}"></label>
+    <label class="check"><input type="checkbox" name="priority" ${d.priority ? 'checked' : ''}> Important</label>${actions}`;
+  if (kind === 'goal') form.innerHTML = `<h3>${it ? 'Edit goal' : 'New goal'}</h3>
+    <label class="field"><span>Goal</span><input name="title" required maxlength="120" value="${esc(d.title)}" placeholder="e.g. Run 10 km"></label>
+    <label class="field"><span>Target date</span><input name="due" type="date" value="${esc(d.due)}"></label>
+    <label class="field"><span>Milestones, one per line (optional)</span><textarea name="ms" placeholder="Leave empty to set progress with a slider">${esc((d.milestones || []).map((m) => m.text).join('\n'))}</textarea></label>${actions}`;
+  dlg.showModal();
+}
+form.addEventListener('submit', () => {
+  const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
+  if (kind === 'habit') {
+    const days = f.getAll('days').map(Number);
+    put('habit', id || 'habit:' + uid(), { name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0], created: old.created || today() });
+  } else if (kind === 'todo') {
+    put('todo', id, { ...old, title: f.get('title').trim(), due: f.get('due') || '', priority: !!f.get('priority') });
+  } else if (kind === 'goal') {
+    const prev = old.milestones || [];
+    const milestones = f.get('ms').split('\n').map((s) => s.trim()).filter(Boolean).map((text) => prev.find((m) => m.text === text) || { id: uid(), text, done: false });
+    put('goal', id || 'goal:' + uid(), { title: f.get('title').trim(), due: f.get('due') || '', percent: old.percent || 0, milestones });
+  }
+});
+
+// ---------- events ----------
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  const a = el.dataset.a, id = el.dataset.id;
+  if (a === 'tab') { document.body.dataset.tab = el.dataset.t; localStorage.setItem('tally.tab', el.dataset.t); scrollTo(0, 0); }
+  else if (a === 'week') { weekOffset = Math.min(0, weekOffset + Number(el.dataset.n)); render(); }
+  else if (a === 'check') toggleCheck(el.dataset.h, el.dataset.d);
+  else if (a === 'edit') openDialog(el.dataset.kind, id);
+  else if (a === 'close') dlg.close();
+  else if (a === 'delete') { if (confirm('Delete this for good?')) { const it = items[editing.id]; dlg.close(); put(it.kind, it.id, it.data, true); } }
+  else if (a === 'todo') { const t = items[id], done = !t.data.done; put('todo', id, { ...t.data, done, doneAt: done ? today() : '' }); }
+  else if (a === 'ms') { const g = items[id]; put('goal', id, { ...g.data, milestones: g.data.milestones.map((m) => (m.id === el.dataset.m ? { ...m, done: !m.done } : m)) }); }
+  else if (a === 'signin') signIn();
+  else if (a === 'signout') signOut();
+  else if (a === 'sync') sync();
+});
+document.addEventListener('input', (e) => { if (e.target.dataset.goal) e.target.nextElementSibling.textContent = e.target.value + '%'; });
+document.addEventListener('change', (e) => { const g = items[e.target.dataset.goal]; if (g) put('goal', g.id, { ...g.data, percent: Number(e.target.value) }); });
+$('#todo-add').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target), title = f.get('title').trim(); if (!title) return;
+  put('todo', 'todo:' + uid(), { title, due: f.get('due') || '', priority: false, done: false, doneAt: '' });
+  e.target.reset(); e.target.elements.title.focus();
+});
+
+// ---------- sync (Supabase) ----------
+let sb = null, user = null, status = 'local', busy = false, timer = null;
+const configured = !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
+function renderChrome() {
+  const s = !configured ? `<span class="chip">This device only</span>`
+    : !user ? (status === 'offline' ? `<span class="chip err">Offline</span>` : `<button class="chip" data-a="signin">Sign in to sync</button>`)
+    : status === 'syncing' ? `<span class="chip busy">Syncing…</span>`
+    : status === 'error' ? `<button class="chip err" data-a="sync">Sync failed, retry</button>`
+    : `<span class="chip ok">Synced</span>`;
+  if ($('#sync').innerHTML !== s) $('#sync').innerHTML = s;
+  $('#foot').innerHTML = user ? `Signed in as ${esc(user.email)} · <button data-a="signout">Sign out</button>`
+    : configured ? '' : `Saved in this browser only. Follow the README to turn on sync and the calendar.`;
+}
+async function initSync() {
+  if (!configured || sb) return;
+  try {
+    const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+    sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  } catch { status = 'offline'; renderChrome(); return; }
+  status = 'ready';
+  sb.auth.onAuthStateChange((_ev, session) => {
+    user = session?.user || null;
+    if (session?.provider_token) localStorage.setItem('tally.gtoken', session.provider_token);
+    setTimeout(() => { render(); if (user) { sync(); loadCalendar(); } }, 0);
+  });
+}
+const signIn = () => sb?.auth.signInWithOAuth({ provider: 'google', options: {
+  scopes: 'https://www.googleapis.com/auth/calendar.readonly', redirectTo: location.origin + location.pathname } });
+async function signOut() { await sb?.auth.signOut(); localStorage.removeItem('tally.gtoken'); localStorage.removeItem('tally.cal'); cal = null; render(); }
+function queueSync() { clearTimeout(timer); timer = setTimeout(sync, 800); }
+async function sync() {
+  if (!sb || !user || busy) return;
+  busy = true; status = 'syncing'; renderChrome();
+  try {
+    const key = 'tally.since:' + user.id, since = localStorage.getItem(key) || '1970-01-01T00:00:00Z';
+    let newest = since, changed = false;
+    for (let from = 0; ; from += 1000) { // pull what changed elsewhere
+      const { data, error } = await sb.from('items').select('id,kind,data,deleted,updated_at,server_ts').gt('server_ts', since).order('server_ts').range(from, from + 999);
+      if (error) throw error;
+      for (const r of data) {
+        const l = items[r.id], rt = Date.parse(r.updated_at), lt = l ? Date.parse(l.updated_at) : -1;
+        if (rt > lt || (rt === lt && l.dirty)) { items[r.id] = { id: r.id, kind: r.kind, data: r.data, deleted: r.deleted, updated_at: l && rt === lt ? l.updated_at : r.updated_at, dirty: false }; changed = true; }
+        if (Date.parse(r.server_ts) > Date.parse(newest)) newest = r.server_ts;
+      }
+      if (data.length < 1000) break;
+    }
+    const dirty = Object.values(items).filter((i) => i.dirty); // push what changed here
+    for (let i = 0; i < dirty.length; i += 500) {
+      const batch = dirty.slice(i, i + 500);
+      const { error } = await sb.from('items').upsert(batch.map(({ id, kind, data, deleted, updated_at }) => ({ user_id: user.id, id, kind, data, deleted, updated_at })), { onConflict: 'user_id,id' });
+      if (error) throw error;
+      for (const b of batch) if (items[b.id]?.updated_at === b.updated_at) items[b.id].dirty = false;
+    }
+    localStorage.setItem(key, newest); persist(); status = 'ready';
+    if (changed) render();
+  } catch (err) { console.warn('sync failed', err); status = navigator.onLine ? 'error' : 'ready'; }
+  busy = false; renderChrome();
+  if (status === 'ready' && Object.values(items).some((i) => i.dirty) && navigator.onLine) queueSync();
+}
+
+// ---------- Google Calendar (read-only agenda) ----------
+let cal = null, calState = '';
+try { cal = JSON.parse(localStorage.getItem('tally.cal') || 'null'); } catch { cal = null; }
+async function loadCalendar() {
+  const tok = localStorage.getItem('tally.gtoken'); if (!tok || !navigator.onLine) return;
+  const get = async (url) => { const r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } }); if (!r.ok) throw r.status; return r.json(); };
+  const api = 'https://www.googleapis.com/calendar/v3/';
+  try {
+    const t0 = parse(today()), t1 = parse(addDays(today(), 7));
+    const cals = (await get(api + 'users/me/calendarList?minAccessRole=reader')).items.filter((c) => c.selected);
+    const lists = await Promise.all(cals.map(async (c) => {
+      const q = new URLSearchParams({ timeMin: t0.toISOString(), timeMax: t1.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '100' });
+      const r = await get(`${api}calendars/${encodeURIComponent(c.id)}/events?${q}`);
+      return r.items.filter((e) => e.status !== 'cancelled' && e.start).map((e) => ({ title: e.summary || '(busy)', allDay: !!e.start.date,
+        start: e.start.date || e.start.dateTime, end: e.end?.date || e.end?.dateTime || '', color: c.backgroundColor || '', link: e.htmlLink || '' }));
+    }));
+    cal = { at: Date.now(), events: lists.flat() }; calState = '';
+    localStorage.setItem('tally.cal', JSON.stringify(cal));
+  } catch (err) {
+    if (err === 401 || err === 403) { calState = 'expired'; localStorage.removeItem('tally.gtoken'); } else console.warn('calendar failed', err);
+  }
+  render();
+}
+function agendaHtml(t) {
+  if (!configured) return `<p class="empty">Your Google Calendar shows up here once sync is set up (see the README).</p>`;
+  const reconnect = `<p class="empty">${cal ? 'Showing the last loaded agenda. ' : ''}<button class="btn ghost" data-a="signin">${user ? 'Reconnect Google Calendar' : 'Sign in with Google'}</button></p>`;
+  if (!cal) return localStorage.getItem('tally.gtoken') ? `<p class="empty">Loading your agenda…</p>` : reconnect;
+  let out = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(t, i);
+    const evs = cal.events.filter((e) => e.allDay ? e.start <= d && d < (e.end || addDays(e.start, 1))
+      : iso(new Date(e.start)) === d || (i === 0 && iso(new Date(e.start)) < d && e.end && new Date(e.end) > parse(d)))
+      .sort((a, b) => (b.allDay - a.allDay) || a.start.localeCompare(b.start));
+    if (!evs.length && i > 0) continue;
+    out += `<div class="day-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmt(d, { weekday: 'long', day: 'numeric', month: 'short' })}</div>` +
+      (evs.length ? evs.map((e) => `<a class="ev" ${/^https:\/\//.test(e.link) ? `href="${esc(e.link)}" target="_blank" rel="noopener"` : ''}>
+        <time>${e.allDay ? 'all day' : new Date(e.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
+        <span style="--c:${esc(e.color)}">${esc(e.title)}</span></a>`).join('') : `<p class="empty">Nothing scheduled.</p>`);
+  }
+  return out + (calState === 'expired' || !localStorage.getItem('tally.gtoken') ? reconnect : '');
+}
+
+// ---------- start ----------
+document.body.dataset.tab = localStorage.getItem('tally.tab') || 'today';
+render();
+initSync();
+const refresh = () => { if (document.visibilityState !== 'visible') return; render(); initSync(); sync(); if (!cal || Date.now() - cal.at > 5 * 60e3) loadCalendar(); };
+document.addEventListener('visibilitychange', refresh);
+addEventListener('online', refresh);
+setInterval(refresh, 60e3);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
