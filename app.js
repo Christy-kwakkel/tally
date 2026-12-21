@@ -32,7 +32,24 @@ function put(kind, id, data, deleted = false) {
 const habits = () => all('habit').sort((a, b) => a.data.created.localeCompare(b.data.created) || a.id.localeCompare(b.id));
 const checkId = (h, d) => `check:${h}:${d}`;
 const isDone = (h, d) => { const c = items[checkId(h, d)]; return !!c && !c.deleted; };
-const planned = (h, d) => h.data.days.includes(dow(d));
+const isWeekly = (h) => h.data.mode === 'week';
+const planned = (h, d) => isWeekly(h) || h.data.days.includes(dow(d));
+const weekCount = (h, d) => { const m = monday(d); let n = 0; for (let i = 0; i < 7; i++) if (isDone(h.id, addDays(m, i))) n++; return n; };
+const label = (h) => (isWeekly(h) ? `${h.data.times}× a week` : schedule(h.data.days));
+const unit = (h) => (isWeekly(h) ? 'week' : 'day');
+// Does this habit count toward today's ring? A times-per-week habit only does once it's done today
+// or once the remaining days are all needed to still reach the target.
+function dueToday(h, t) {
+  if (!isWeekly(h)) return scheduled(h, t);
+  if (isDone(h.id, t)) return true;
+  const need = h.data.times - weekCount(h, t);
+  return need > 0 && need >= 7 - dow(t);
+}
+function dayRate(d) {
+  let total = 0, done = 0;
+  for (const h of habits()) { const on = isDone(h.id, d); if (isWeekly(h) ? on : scheduled(h, d)) { total++; if (on) done++; } }
+  return { total, done, pct: total ? Math.round((done / total) * 100) : null };
+}
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 function schedule(days) {
   const d = [...new Set(days)].sort(), key = d.join('');
@@ -42,7 +59,7 @@ function schedule(days) {
   if (d.length === 1) return 'Every ' + DAY_NAMES[d[0]];
   return d.map((i) => DAY_NAMES[i].slice(0, 3)).join(', ');
 }
-const scheduled = (h, d) => planned(h, d) && d >= h.data.created;
+const scheduled = (h, d) => !isWeekly(h) && planned(h, d) && d >= h.data.created;
 function toggleCheck(hid, d) {
   const h = items[hid]; if (!h) return;
   const done = isDone(hid, d);
@@ -50,6 +67,12 @@ function toggleCheck(hid, d) {
   put('check', checkId(hid, d), { habit: hid, date: d }, done);
 }
 function streak(h) {
+  if (isWeekly(h)) { // consecutive weeks that reached the target; the running week can't break it yet
+    let w = monday(today()), k = 0;
+    if (weekCount(h, w) < h.data.times) w = addDays(w, -7);
+    for (let i = 0; i < 520 && addDays(w, 6) >= h.data.created; i++, w = addDays(w, -7)) { if (weekCount(h, w) >= h.data.times) k++; else break; }
+    return k;
+  }
   let d = today(), n = 0;
   if (!isDone(h.id, d)) d = addDays(d, -1); // today doesn't break a streak until it's over
   for (let i = 0; i < 2000 && d >= h.data.created; i++, d = addDays(d, -1)) {
@@ -60,6 +83,12 @@ function streak(h) {
 }
 function longest(h) {
   let run = 0, best = 0;
+  if (isWeekly(h)) {
+    for (let w = monday(h.data.created), cur = monday(today()); w <= cur; w = addDays(w, 7)) {
+      if (weekCount(h, w) >= h.data.times) best = Math.max(best, ++run); else if (w < cur) run = 0;
+    }
+    return best;
+  }
   for (let d = h.data.created, t = today(); d <= t; d = addDays(d, 1)) {
     if (!planned(h, d)) continue;
     if (isDone(h.id, d)) best = Math.max(best, ++run); else if (d < t) run = 0;
@@ -69,9 +98,16 @@ function longest(h) {
 const totalDone = (h) => all('check').filter((c) => c.id.startsWith(`check:${h.id}:`)).length;
 function rate(from, to, only) {
   let total = 0, done = 0;
-  for (const h of only ? [only] : habits())
+  for (const h of only ? [only] : habits()) {
+    if (isWeekly(h)) { // target is spread evenly over the days in range
+      const a = from > h.data.created ? from : h.data.created; if (a > to) continue;
+      const tot = (h.data.times * (diffDays(to, a) + 1)) / 7;
+      let c = 0; for (let d = a; d <= to; d = addDays(d, 1)) if (isDone(h.id, d)) c++;
+      total += tot; done += Math.min(c, tot); continue;
+    }
     for (let d = from; d <= to; d = addDays(d, 1))
       if (scheduled(h, d)) { total++; if (isDone(h.id, d)) done++; }
+  }
   return { total, done, pct: total ? Math.round((done / total) * 100) : null };
 }
 
@@ -90,13 +126,32 @@ function dueText(due) {
   if (n < 7) return { t: fmt(due, { weekday: 'short' }), late: false };
   return { t: fmt(due, { day: 'numeric', month: 'short' }), late: false };
 }
+const REPEATS = { daily: 'daily', weekdays: 'on weekdays', weekly: 'weekly', biweekly: 'every 2 weeks', monthly: 'monthly' };
+function nextDue(due, rep) {
+  const month = (s) => { const d = parse(s), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return iso(d); };
+  const step = (s) => rep === 'daily' ? addDays(s, 1) : rep === 'weekdays' ? addDays(s, dow(s) === 4 ? 3 : dow(s) === 5 ? 2 : 1)
+    : rep === 'biweekly' ? addDays(s, 14) : rep === 'monthly' ? month(s) : addDays(s, 7);
+  const t = today(); let n = step(due || t);
+  for (let i = 0; n <= t && i < 2000; i++) n = step(n); // skip past dates so a late task doesn't come back already overdue
+  return n;
+}
+function toggleTodo(id) {
+  const t = items[id], d = t.data, done = !d.done;
+  if (REPEATS[d.repeat]) { // ticking a repeating task off creates the next one; un-ticking takes it back
+    const next = nextDue(d.due, d.repeat), root = d.root || id, nid = `${root}@${next}`, stamp = new Date().toISOString();
+    if (!done) { if (items[nid] && !items[nid].data.done) items[nid] = { ...items[nid], deleted: true, updated_at: stamp, dirty: true }; }
+    else if (!items[nid] || items[nid].deleted) items[nid] = { id: nid, kind: 'todo', deleted: false, updated_at: new Date().toISOString(), dirty: true,
+      data: { title: d.title, due: next, priority: !!d.priority, repeat: d.repeat, root, done: false, doneAt: '' } };
+  }
+  put('todo', id, { ...d, done, doneAt: done ? today() : '' });
+}
 const openTodos = () => all('todo').filter((t) => !t.data.done).sort((a, b) =>
   (a.data.due || '9999').localeCompare(b.data.due || '9999') || (b.data.priority ? 1 : 0) - (a.data.priority ? 1 : 0) || a.updated_at.localeCompare(b.updated_at));
 const todoRow = (t) => {
   const d = dueText(t.data.due);
   return `<div class="row ${t.data.done ? 'done' : ''}">
     <button class="tick ${t.data.done ? 'on' : ''}" data-a="todo" data-id="${t.id}" aria-label="${t.data.done ? 'Mark not done' : 'Mark done'}"></button>
-    <button class="txt" data-a="edit" data-kind="todo" data-id="${t.id}">${t.data.priority ? '<span class="flag">!</span>' : ''}${esc(t.data.title)}</button>
+    <button class="txt" data-a="edit" data-kind="todo" data-id="${t.id}">${t.data.priority ? '<span class="flag">!</span>' : ''}${esc(t.data.title)}${REPEATS[t.data.repeat] && !t.data.done ? ` <span class="rep">↻ ${REPEATS[t.data.repeat]}</span>` : ''}</button>
     ${d.t && !t.data.done ? `<span class="due ${d.late ? 'late' : ''}">${d.t}</span>` : ''}</div>`;
 };
 
@@ -111,7 +166,8 @@ function render() {
 }
 
 function renderToday(t) {
-  const hs = habits().filter((h) => scheduled(h, t));
+  const hs = habits().filter((h) => dueToday(h, t));
+  const list = hs.concat(habits().filter((h) => isWeekly(h) && !hs.includes(h) && weekCount(h, t) < h.data.times));
   const done = hs.filter((h) => isDone(h.id, t)).length;
   const C = 2 * Math.PI * 40, frac = hs.length ? done / hs.length : 0;
   const todos = openTodos(), dueNow = todos.filter((x) => x.data.due && x.data.due <= t);
@@ -126,9 +182,9 @@ function renderToday(t) {
         <p class="sub">${dueNow.length ? `${dueNow.length} task${dueNow.length > 1 ? 's' : ''} due` : 'Nothing due'} · ${todos.length} open</p></div>
     </div>
     <div class="mobile-only">
-      ${hs.length ? `<div class="label">Today's habits</div>` + hs.map((h) => `<div class="row">
+      ${list.length ? `<div class="label">Today's habits</div>` + list.map((h) => `<div class="row">
         <button class="tick ${isDone(h.id, t) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${t}" aria-label="Toggle ${esc(h.data.name)}"></button>
-        <span class="txt">${esc(h.data.name)}</span><span class="due">${streak(h) ? streak(h) + ' day streak' : ''}</span></div>`).join('') : ''}
+        <span class="txt">${esc(h.data.name)}</span><span class="due">${isWeekly(h) ? `${weekCount(h, t)}/${h.data.times} this week` : streak(h) ? streak(h) + ' day streak' : ''}</span></div>`).join('') : ''}
       ${dueNow.length ? `<div class="label">Due</div>` + dueNow.map(todoRow).join('') : ''}
     </div>
     <div class="label agenda-head"><span>Agenda</span>${cal ? `<button data-a="agenda" aria-expanded="${weekOpen()}">${weekOpen() ? 'Just today ▴' : 'Show 7 days ▾'}</button>` : ''}</div>${agendaHtml(t)}`;
@@ -142,7 +198,7 @@ function renderHabits(t) {
   $('#habits-body').innerHTML = `<div class="grid"><span></span>${days.map((d, i) => `<span class="dh ${d === t ? 'now' : ''}">${DAYS[i]}<b>${parse(d).getDate()}</b></span>`).join('')}
     ${hs.map((h) => { const s = streak(h); return `
       <button class="hname" data-a="edit" data-kind="habit" data-id="${h.id}"><b>${esc(h.data.name)}</b>
-        <small>${schedule(h.data.days)} · ${s ? `<em>${s} day streak</em>` : 'no streak yet'}</small></button>
+        <small>${isWeekly(h) ? `${weekCount(h, days[0])}/${h.data.times} ${weekOffset === 0 ? 'this week' : 'that week'}` : label(h)} · ${s ? `<em>${s} ${unit(h)} streak</em>` : 'no streak yet'}</small></button>
       ${days.map((d) => planned(h, d)
         ? `<button class="cell ${isDone(h.id, d) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${d}" ${d > t ? 'disabled' : ''}
             aria-pressed="${isDone(h.id, d)}" aria-label="${esc(h.data.name)}, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"></button>`
@@ -180,7 +236,7 @@ function renderStats(t) {
   let heat = '';
   for (let d = first; d <= addDays(monday(t), 6); d = addDays(d, 1)) {
     if (d > t) { heat += '<i class="none"></i>'; continue; }
-    const r = rate(d, d), l = !r.total || !r.done ? 0 : r.pct < 50 ? 1 : r.pct < 100 ? 2 : 3;
+    const r = dayRate(d), l = !r.total || !r.done ? 0 : r.pct < 50 ? 1 : r.pct < 100 ? 2 : 3;
     heat += `<i data-l="${l}" title="${fmt(d, { day: 'numeric', month: 'short' })}: ${r.done}/${r.total}"></i>`;
   }
   const weeks = [...Array(8)].map((_, i) => addDays(monday(t), -(7 - i) * 7));
@@ -198,8 +254,8 @@ function renderStats(t) {
     <div><div class="label">Tasks done per week</div><div class="cols">${perWeek.map((n, i) => `<div>${n || ''}<i style="height:${(n / max) * 70}%"></i>${fmt(weeks[i], { day: 'numeric', month: 'numeric' })}</div>`).join('')}</div></div>
     <div class="per"><div class="label">Per habit</div>${hs.length ? `<div class="ptable">
       <div class="prow phead"><span>Habit</span><span>Last 30 days</span><span>Streak now</span><span>Longest</span><span>Times done</span></div>
-      ${hs.map((h) => { const r = rate(addDays(t, -29), t, h), days = (n) => `${n} day${n === 1 ? '' : 's'}`; return `<div class="prow">
-        <span class="pname"><i style="background:${esc(h.data.color)}"></i><span>${esc(h.data.name)}<small>${schedule(h.data.days)}</small></span></span>
+      ${hs.map((h) => { const r = rate(addDays(t, -29), t, h), days = (n) => `${n} ${unit(h)}${n === 1 ? '' : 's'}`; return `<div class="prow">
+        <span class="pname"><i style="background:${esc(h.data.color)}"></i><span>${esc(h.data.name)}<small>${label(h)}</small></span></span>
         <span class="pbar"><div class="bar"><i style="width:${r.pct || 0}%;--c:${esc(h.data.color)}"></i></div><em>${pc(r)}</em></span>
         <span data-l="Streak now">${days(streak(h))}</span><span data-l="Longest">${days(longest(h))}</span><span data-l="Times done">${totalDone(h)}</span></div>`; }).join('')}</div>` : '<p class="empty">No habits yet.</p>'}</div>
   </div>`;
@@ -215,11 +271,15 @@ function openDialog(kind, id) {
     <button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
   if (kind === 'habit') form.innerHTML = `<h3>${it ? 'Edit habit' : 'New habit'}</h3>
     <label class="field"><span>Name</span><input name="name" required maxlength="60" value="${esc(d.name)}" placeholder="e.g. Read 20 minutes"></label>
-    <div class="field"><span>On these days</span><div class="picks">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="sched" id="sched"></p></div>
+    <div class="field"><span>How often</span><div class="picks seg"><label><input type="radio" name="mode" value="days" ${d.mode === 'week' ? '' : 'checked'}><span>On set days</span></label>
+      <label><input type="radio" name="mode" value="week" ${d.mode === 'week' ? 'checked' : ''}><span>Times per week</span></label></div>
+      <div class="picks" id="pick-days">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="picks" id="pick-times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<label><input type="radio" name="times" value="${n}" ${(d.times || 3) === n ? 'checked' : ''}><span>${n}×</span></label>`).join('')}</div>
+      <p class="sched" id="sched"></p></div>
     <div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>${actions}`;
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
     <div class="field"><span>Due date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Due date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
+    <label class="field"><span>Repeat</span><select name="repeat"><option value="">Doesn't repeat</option>${Object.entries(REPEATS).map(([k, v]) => `<option value="${k}" ${d.repeat === k ? 'selected' : ''}>${v[0].toUpperCase() + v.slice(1)}</option>`).join('')}</select></label>
     <label class="check"><input type="checkbox" name="priority" ${d.priority ? 'checked' : ''}> Important</label>${actions}`;
   if (kind === 'goal') form.innerHTML = `<h3>${it ? 'Edit goal' : 'New goal'}</h3>
     <label class="field"><span>Goal</span><input name="title" required maxlength="120" value="${esc(d.title)}" placeholder="e.g. Run 10 km"></label>
@@ -230,17 +290,20 @@ function openDialog(kind, id) {
 }
 function showSched() {
   const el = $('#sched'); if (!el) return;
+  const week = form.elements.mode.value === 'week';
+  $('#pick-days').hidden = week; $('#pick-times').hidden = !week;
   const days = [...form.querySelectorAll('[name=days]:checked')].map((i) => Number(i.value));
-  el.textContent = days.length ? schedule(days) : 'Pick at least one day';
+  el.textContent = week ? `${form.elements.times.value}× a week, on whichever days you like` : days.length ? schedule(days) : 'Pick at least one day';
 }
 form.addEventListener('change', showSched);
 form.addEventListener('submit', () => {
   const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
   if (kind === 'habit') {
     const days = f.getAll('days').map(Number);
-    put('habit', id || 'habit:' + uid(), { name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0], created: old.created || today() });
+    put('habit', id || 'habit:' + uid(), { name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0],
+      mode: f.get('mode') === 'week' ? 'week' : 'days', times: Number(f.get('times')) || 3, created: old.created || today() });
   } else if (kind === 'todo') {
-    put('todo', id, { ...old, title: f.get('title').trim(), due: f.get('due') || '', priority: !!f.get('priority') });
+    put('todo', id, { ...old, title: f.get('title').trim(), due: f.get('due') || '', priority: !!f.get('priority'), repeat: f.get('repeat') || '' });
   } else if (kind === 'goal') {
     const prev = old.milestones || [];
     const milestones = f.get('ms').split('\n').map((s) => s.trim()).filter(Boolean).map((text) => prev.find((m) => m.text === text) || { id: uid(), text, done: false });
@@ -258,7 +321,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'edit') openDialog(el.dataset.kind, id);
   else if (a === 'close') dlg.close();
   else if (a === 'delete') { if (confirm('Delete this for good?')) { const it = items[editing.id]; dlg.close(); put(it.kind, it.id, it.data, true); } }
-  else if (a === 'todo') { const t = items[id], done = !t.data.done; put('todo', id, { ...t.data, done, doneAt: done ? today() : '' }); }
+  else if (a === 'todo') toggleTodo(id);
   else if (a === 'ms') { const g = items[id]; put('goal', id, { ...g.data, milestones: g.data.milestones.map((m) => (m.id === el.dataset.m ? { ...m, done: !m.done } : m)) }); }
   else if (a === 'agenda') { localStorage.setItem('tally.week', weekOpen() ? '0' : '1'); render(); }
   else if (a === 'duetoggle') { const i = $('#todo-add').elements.due; i.hidden = !i.hidden; if (i.hidden) i.value = ''; else i.focus(); el.textContent = i.hidden ? '+ date' : 'no date'; }

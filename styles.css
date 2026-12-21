@@ -9,6 +9,7 @@
     --accent: #e0755c; --ok: #8fb078; --warn: #e08a4e; --soft: #2a251f; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 var(--sans);
@@ -16,7 +17,7 @@ body {
   background-size: 22px 22px; min-height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 h1, h2, h3 { font-family: var(--serif); font-weight: 500; margin: 0; letter-spacing: -0.01em; }
 
@@ -88,7 +89,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; display: grid; g
 
 /* Lists */
 .quick { display: flex; gap: 8px; margin-bottom: 10px; }
-.quick input, .field input, .field textarea { border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 9px 11px; min-width: 0; }
+.quick input, .field input, .field textarea, .field select { border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 9px 11px; min-width: 0; }
 .quick input[name=title] { flex: 1; } .quick input[type=date] { width: 132px; }
 .quick button { width: 40px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 20px; flex: none; }
 .quick .datebtn { width: auto; background: none; color: var(--muted); border: 1px dashed var(--line); font-size: 13px; padding: 0 10px; }
@@ -155,13 +156,15 @@ dialog::backdrop { background: rgb(20 15 10 / .45); backdrop-filter: blur(2px); 
 dialog h3 { font-size: 22px; margin-bottom: 14px; }
 .field { display: block; margin-bottom: 14px; }
 .field > span { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; text-transform: uppercase; letter-spacing: .1em; }
-.field input:not([type=checkbox]):not([type=radio]), .field textarea { width: 100%; }
+.field input:not([type=checkbox]):not([type=radio]), .field textarea, .field select { width: 100%; }
 .field textarea { min-height: 96px; resize: vertical; }
 .picks { display: flex; gap: 8px; flex-wrap: wrap; }
 .picks label { position: relative; }
 .picks input { position: absolute; opacity: 0; inset: 0; }
 .picks span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid var(--line); font-size: 13px; font-weight: 600; }
 .picks input:checked + span { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.picks.seg { margin-bottom: 10px; } .picks.seg span { width: auto; padding: 0 14px; }
+.rep { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .picks.colors span { background: var(--c); border-color: transparent; border-radius: 50%; }
 .picks.colors input:checked + span { background: var(--c); outline: 2.5px solid var(--ink); outline-offset: 2px; }
 .picks input:focus-visible + span, button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
