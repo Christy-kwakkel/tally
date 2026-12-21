@@ -36,7 +36,7 @@ const isWeekly = (h) => h.data.mode === 'week';
 const planned = (h, d) => isWeekly(h) || h.data.days.includes(dow(d));
 const weekCount = (h, d) => { const m = monday(d); let n = 0; for (let i = 0; i < 7; i++) if (isDone(h.id, addDays(m, i))) n++; return n; };
 const label = (h) => (isWeekly(h) ? `${h.data.times}× a week` : schedule(h.data.days));
-const unit = (h) => (isWeekly(h) ? 'week' : 'day');
+const unit = () => 'day';
 // Does this habit count toward today's ring? A times-per-week habit only does once it's done today
 // or once the remaining days are all needed to still reach the target.
 function dueToday(h, t) {
@@ -67,10 +67,9 @@ function toggleCheck(hid, d) {
   put('check', checkId(hid, d), { habit: hid, date: d }, done);
 }
 function streak(h) {
-  if (isWeekly(h)) { // consecutive weeks that reached the target; the running week can't break it yet
-    let w = monday(today()), k = 0;
-    if (weekCount(h, w) < h.data.times) w = addDays(w, -7);
-    for (let i = 0; i < 520 && addDays(w, 6) >= h.data.created; i++, w = addDays(w, -7)) { if (weekCount(h, w) >= h.data.times) k++; else break; }
+  if (isWeekly(h)) { // days done, counted across this week and every week before it that reached the target
+    let w = monday(today()), k = weekCount(h, w);
+    for (let i = 0; i < 520; i++) { w = addDays(w, -7); const c = weekCount(h, w); if (addDays(w, 6) >= h.data.created && c >= h.data.times) k += c; else break; }
     return k;
   }
   let d = today(), n = 0;
@@ -85,7 +84,8 @@ function longest(h) {
   let run = 0, best = 0;
   if (isWeekly(h)) {
     for (let w = monday(h.data.created), cur = monday(today()); w <= cur; w = addDays(w, 7)) {
-      if (weekCount(h, w) >= h.data.times) best = Math.max(best, ++run); else if (w < cur) run = 0;
+      const c = weekCount(h, w);
+      if (w < cur && c < h.data.times) run = 0; else best = Math.max(best, (run += c)); // a missed day never resets it, only a missed week
     }
     return best;
   }
