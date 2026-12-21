@@ -33,6 +33,15 @@ const habits = () => all('habit').sort((a, b) => a.data.created.localeCompare(b.
 const checkId = (h, d) => `check:${h}:${d}`;
 const isDone = (h, d) => { const c = items[checkId(h, d)]; return !!c && !c.deleted; };
 const planned = (h, d) => h.data.days.includes(dow(d));
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function schedule(days) {
+  const d = [...new Set(days)].sort(), key = d.join('');
+  if (d.length === 7) return 'Daily';
+  if (key === '01234') return 'Weekdays';
+  if (key === '56') return 'Weekends';
+  if (d.length === 1) return 'Every ' + DAY_NAMES[d[0]];
+  return d.map((i) => DAY_NAMES[i].slice(0, 3)).join(', ');
+}
 const scheduled = (h, d) => planned(h, d) && d >= h.data.created;
 function toggleCheck(hid, d) {
   const h = items[hid]; if (!h) return;
@@ -133,7 +142,7 @@ function renderHabits(t) {
   $('#habits-body').innerHTML = `<div class="grid"><span></span>${days.map((d, i) => `<span class="dh ${d === t ? 'now' : ''}">${DAYS[i]}<b>${parse(d).getDate()}</b></span>`).join('')}
     ${hs.map((h) => { const s = streak(h); return `
       <button class="hname" data-a="edit" data-kind="habit" data-id="${h.id}"><b>${esc(h.data.name)}</b>
-        <small>${s ? `<em>${s} day streak</em>` : 'no streak yet'}</small></button>
+        <small>${schedule(h.data.days)} · ${s ? `<em>${s} day streak</em>` : 'no streak yet'}</small></button>
       ${days.map((d) => planned(h, d)
         ? `<button class="cell ${isDone(h.id, d) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${d}" ${d > t ? 'disabled' : ''}
             aria-pressed="${isDone(h.id, d)}" aria-label="${esc(h.data.name)}, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"></button>`
@@ -190,7 +199,7 @@ function renderStats(t) {
     <div class="per"><div class="label">Per habit</div>${hs.length ? `<div class="ptable">
       <div class="prow phead"><span>Habit</span><span>Last 30 days</span><span>Streak now</span><span>Longest</span><span>Times done</span></div>
       ${hs.map((h) => { const r = rate(addDays(t, -29), t, h), days = (n) => `${n} day${n === 1 ? '' : 's'}`; return `<div class="prow">
-        <span class="pname"><i style="background:${esc(h.data.color)}"></i>${esc(h.data.name)}</span>
+        <span class="pname"><i style="background:${esc(h.data.color)}"></i><span>${esc(h.data.name)}<small>${schedule(h.data.days)}</small></span></span>
         <span class="pbar"><div class="bar"><i style="width:${r.pct || 0}%;--c:${esc(h.data.color)}"></i></div><em>${pc(r)}</em></span>
         <span data-l="Streak now">${days(streak(h))}</span><span data-l="Longest">${days(longest(h))}</span><span data-l="Times done">${totalDone(h)}</span></div>`; }).join('')}</div>` : '<p class="empty">No habits yet.</p>'}</div>
   </div>`;
@@ -206,7 +215,7 @@ function openDialog(kind, id) {
     <button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
   if (kind === 'habit') form.innerHTML = `<h3>${it ? 'Edit habit' : 'New habit'}</h3>
     <label class="field"><span>Name</span><input name="name" required maxlength="60" value="${esc(d.name)}" placeholder="e.g. Read 20 minutes"></label>
-    <div class="field"><span>On these days</span><div class="picks">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+    <div class="field"><span>On these days</span><div class="picks">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="sched" id="sched"></p></div>
     <div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>${actions}`;
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
@@ -216,8 +225,15 @@ function openDialog(kind, id) {
     <label class="field"><span>Goal</span><input name="title" required maxlength="120" value="${esc(d.title)}" placeholder="e.g. Run 10 km"></label>
     <div class="field"><span>Target date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Target date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="field"><span>Milestones, one per line (optional)</span><textarea name="ms" placeholder="Leave empty to set progress with a slider">${esc((d.milestones || []).map((m) => m.text).join('\n'))}</textarea></label>${actions}`;
+  showSched();
   dlg.showModal();
 }
+function showSched() {
+  const el = $('#sched'); if (!el) return;
+  const days = [...form.querySelectorAll('[name=days]:checked')].map((i) => Number(i.value));
+  el.textContent = days.length ? schedule(days) : 'Pick at least one day';
+}
+form.addEventListener('change', showSched);
 form.addEventListener('submit', () => {
   const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
   if (kind === 'habit') {
