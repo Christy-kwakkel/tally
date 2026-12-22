@@ -34,8 +34,8 @@ button.chip { background: var(--ink); color: var(--paper); border-color: var(--i
 button.chip::before { display: none; }
 
 main { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; display: grid; gap: 16px;
-  grid-template-columns: 340px 1fr 1fr; grid-template-areas: "today habits habits" "today todos goals" "stats stats stats"; align-items: start; }
-#today { grid-area: today; } #habits { grid-area: habits; } #todos { grid-area: todos; } #goals { grid-area: goals; } #stats { grid-area: stats; }
+  grid-template-columns: 340px 1fr 1fr; grid-template-areas: "today habits habits" "today train train" "today todos goals" "stats stats stats"; align-items: start; }
+#today { grid-area: today; } #habits { grid-area: habits; } #todos { grid-area: todos; } #goals { grid-area: goals; } #stats { grid-area: stats; } #train { grid-area: train; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; min-width: 0;
   box-shadow: 0 1px 0 var(--line); animation: rise .5s both; }
 .panel:nth-child(2) { animation-delay: .06s; } .panel:nth-child(3) { animation-delay: .12s; }
@@ -178,10 +178,30 @@ dialog h3 { font-size: 22px; margin-bottom: 14px; }
 
 footer { max-width: 1320px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12px; }
 footer button { text-decoration: underline; color: inherit; }
+/* Order controls, folding, training programs */
+.sortbtn { font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 7px; padding: 3px 8px; white-space: nowrap; }
+.sortbtn:hover { color: var(--accent); border-color: var(--accent); }
+.mv { display: inline-flex; gap: 3px; flex: none; align-self: center; }
+.mv button { width: 28px; height: 28px; border-radius: 7px; font-size: 10px; color: var(--muted); border: 1px solid var(--line); }
+.mv button:hover { color: var(--accent); border-color: var(--accent); }
+.hwrap { display: flex; align-items: center; gap: 6px; min-width: 0; } .hwrap .hname { flex: 1; }
+.fold { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; text-align: left; }
+.fold i { font-style: normal; color: var(--muted); font-size: 12px; width: 12px; flex: none; }
+.goal-top .tick { flex: none; align-self: center; }
+.psub { margin: 4px 0 0; font-size: 12px; color: var(--muted); } .psub em { font-style: normal; color: var(--warn); font-weight: 600; }
+.pnote { margin: 10px 0 6px; font-size: 14px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prog .row .txt b { display: block; font-weight: 600; } .prog .row small { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.daynote { margin: 10px 0 0; } .lognote { margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; } .lognote time { color: var(--muted); margin-right: 8px; }
+.exrow { display: grid; grid-template-columns: 1fr 1fr 1fr 34px; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.exrow .xname { grid-column: 1 / 4; font-weight: 600; } .exrow .xnote { grid-column: 1 / -1; }
+.exrow button { border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 12px; }
+#ex-list:empty { display: none; } #ex-list + .btn { margin-top: 8px; }
+@keyframes slide-l { from { opacity: 0; transform: translateX(28px); } } @keyframes slide-r { from { opacity: 0; transform: translateX(-28px); } }
+
 .tabs { display: none; }
 
 @media (min-width: 761px) {
-  body.week main { grid-template-areas: "today today today" "habits habits habits" "todos goals goals" "stats stats stats"; }
+  body.week main { grid-template-areas: "today today today" "habits habits habits" "train train train" "todos goals goals" "stats stats stats"; }
   body.week .agenda { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0 14px; }
   body.week .agenda .day { border-left: 1px solid var(--line); padding-left: 12px; min-width: 0; }
   body.week .agenda .day:first-child { border: 0; padding-left: 0; }
@@ -190,8 +210,8 @@ footer button { text-decoration: underline; color: inherit; }
   body.week .agenda .empty { font-size: 13px; padding: 6px 0; }
 }
 @media (max-width: 1100px) and (min-width: 761px) {
-  body.week main { grid-template-areas: "today today" "habits habits" "todos goals" "stats stats" !important; }
-  main { grid-template-columns: 300px 1fr; grid-template-areas: "today habits" "today todos" "goals goals" "stats stats"; }
+  body.week main { grid-template-areas: "today today" "habits habits" "train train" "todos goals" "stats stats" !important; }
+  main { grid-template-columns: 300px 1fr; grid-template-areas: "today habits" "today train" "today todos" "goals goals" "stats stats"; }
 }
 @media (max-width: 1100px) { .stats { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) {
@@ -199,11 +219,13 @@ footer button { text-decoration: underline; color: inherit; }
   main { display: block; padding: 0 12px 96px; }
   .panel { display: none; padding: 16px 14px; animation-delay: 0s !important; }
   body[data-tab=today] #today, body[data-tab=habits] #habits, body[data-tab=todos] #todos,
-  body[data-tab=goals] #goals, body[data-tab=stats] #stats { display: block; }
+  body[data-tab=goals] #goals, body[data-tab=stats] #stats, body[data-tab=train] #train { display: block; }
+  body[data-dir=l] .panel { animation-name: slide-l; animation-duration: .22s; } body[data-dir=r] .panel { animation-name: slide-r; animation-duration: .22s; }
   .mobile-only { display: block; }
   .grid { grid-template-columns: repeat(7, 1fr); gap: 6px; justify-items: center; }
   .grid > span:first-child { display: none; }
-  .hname { grid-column: 1 / -1; justify-self: stretch; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 0 0; }
+  .hwrap { grid-column: 1 / -1; justify-self: stretch; }
+  .hname { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 0 0; }
   .hname small { white-space: nowrap; }
   .panel-head { flex-wrap: wrap; } #habits .weeknav { order: 3; width: 100%; justify-content: space-between; }
   .stats { grid-template-columns: 1fr; }
@@ -213,11 +235,11 @@ footer button { text-decoration: underline; color: inherit; }
   .prow .pname, .prow .pbar { grid-column: 1 / -1; }
   .prow span[data-l]::before { content: attr(data-l); display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
   footer { padding-bottom: 100px; }
-  .tabs { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  .tabs { display: grid; grid-template-columns: repeat(6, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
     background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line);
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
   .tabs button { display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 11px; color: var(--muted); padding: 5px 0; border-radius: 10px; }
   .tabs i { font-style: normal; font-size: 17px; line-height: 22px; height: 22px; letter-spacing: -1px; }
   body[data-tab=today] .tabs [data-t=today], body[data-tab=habits] .tabs [data-t=habits], body[data-tab=todos] .tabs [data-t=todos],
-  body[data-tab=goals] .tabs [data-t=goals], body[data-tab=stats] .tabs [data-t=stats] { color: var(--accent); font-weight: 600; }
+  body[data-tab=goals] .tabs [data-t=goals], body[data-tab=stats] .tabs [data-t=stats], body[data-tab=train] .tabs [data-t=train] { color: var(--accent); font-weight: 600; }
 }

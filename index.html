@@ -41,13 +41,22 @@
         <span id="week-label"></span>
         <button data-a="week" data-n="1" aria-label="Next week">›</button>
       </div>
+      <button class="sortbtn" data-a="sort" data-k="habit"></button>
       <button class="add" data-a="edit" data-kind="habit">+ Habit</button>
     </div>
     <div id="habits-body"></div>
   </section>
 
+  <section class="panel" id="train" data-tab="train">
+    <div class="panel-head">
+      <h2>Training</h2>
+      <button class="add" data-a="edit" data-kind="program">+ Program</button>
+    </div>
+    <div id="train-body"></div>
+  </section>
+
   <section class="panel" id="todos" data-tab="todos">
-    <div class="panel-head"><h2>To-do</h2></div>
+    <div class="panel-head"><h2>To-do</h2><button class="sortbtn" data-a="sort" data-k="todo"></button></div>
     <form id="todo-add" class="quick">
       <input name="title" placeholder="Add a task…" autocomplete="off" required aria-label="New task">
       <button type="button" class="datebtn" data-a="duetoggle">+ date</button>
@@ -60,6 +69,7 @@
   <section class="panel" id="goals" data-tab="goals">
     <div class="panel-head">
       <h2>Goals</h2>
+      <button class="sortbtn" data-a="sort" data-k="goal"></button>
       <button class="add" data-a="edit" data-kind="goal">+ Goal</button>
     </div>
     <div id="goals-body"></div>
@@ -76,6 +86,7 @@
 <nav class="tabs" aria-label="Sections">
   <button data-a="tab" data-t="today"><i>◐</i>Today</button>
   <button data-a="tab" data-t="habits"><i>▦</i>Habits</button>
+  <button data-a="tab" data-t="train"><i>✚</i>Train</button>
   <button data-a="tab" data-t="todos"><i>☑</i>To-do</button>
   <button data-a="tab" data-t="goals"><i>◎</i>Goals</button>
   <button data-a="tab" data-t="stats"><i>▂▅▇</i>Stats</button>

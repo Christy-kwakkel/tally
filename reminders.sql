@@ -14,6 +14,6 @@ create extension if not exists pg_cron;
 create extension if not exists pg_net;
 select cron.schedule('tally-remind', '*/5 * * * *', $job$
   select net.http_post(url := 'https://dkegglnwypsgecyqlqpn.supabase.co/functions/v1/smooth-endpoiremindnt',
-    headers := '{"Content-Type":"application/json"}'::jsonb, body := '{}'::jsonb);
+    headers := '{"Content-Type":"application/json"}'::jsonb, body := '{}'::jsonb, timeout_milliseconds := 30000);
   delete from public.push_log where sent_at < now() - interval '7 days';
 $job$);

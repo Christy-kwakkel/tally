@@ -29,7 +29,29 @@ function put(kind, id, data, deleted = false) {
 }
 
 // ---------- habits ----------
-const habits = () => all('habit').sort((a, b) => a.data.created.localeCompare(b.data.created) || a.id.localeCompare(b.id));
+// Lists are A–Z by default; "My order" uses a number kept on each item, changed with the arrows.
+const SORTS = { habit: ['az', 'own'], todo: ['az', 'due', 'own'], goal: ['az', 'own'] };
+const SORT_LABEL = { az: 'A–Z', own: 'My order', due: 'By date' };
+const sortMode = (k) => { const m = items.prefs?.data.sort?.[k]; return SORTS[k].includes(m) ? m : 'az'; };
+const byName = (f) => (a, b) => f(a).localeCompare(f(b), undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id);
+const ordered = (k, list, f) => list.sort(sortMode(k) === 'own' ? (a, b) => (a.data.order ?? 1e9) - (b.data.order ?? 1e9) || byName(f)(a, b) : byName(f));
+const mv = (k, id) => (sortMode(k) !== 'own' ? '' : `<div class="mv"><button data-a="move" data-k="${k}" data-id="${id}" data-n="-1" aria-label="Move up">▲</button><button data-a="move" data-k="${k}" data-id="${id}" data-n="1" aria-label="Move down">▼</button></div>`);
+function move(k, id, n) {
+  const list = k === 'habit' ? habits() : k === 'todo' ? openTodos() : goals();
+  const i = list.findIndex((x) => x.id === id), j = i + n;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  const stamp = new Date().toISOString();
+  list.forEach((x, o) => { if (x.data.order !== o) items[x.id] = { ...x, data: { ...x.data, order: o }, updated_at: stamp, dirty: true }; });
+  persist(); render(); queueSync();
+}
+// Things that fold open and shut (goals, programs). Remembered on this device only.
+let openIds = [];
+try { openIds = JSON.parse(localStorage.getItem('tally.open') || '[]'); } catch { openIds = []; }
+const isOpen = (id) => openIds.includes(id);
+function fold(id) { openIds = isOpen(id) ? openIds.filter((i) => i !== id) : [...openIds, id]; localStorage.setItem('tally.open', JSON.stringify(openIds)); render(); }
+
+const habits = () => ordered('habit', all('habit'), (h) => h.data.name);
 const checkId = (h, d) => `check:${h}:${d}`;
 const isDone = (h, d) => { const c = items[checkId(h, d)]; return !!c && !c.deleted; };
 const isWeekly = (h) => h.data.mode === 'week';
@@ -111,7 +133,23 @@ function rate(from, to, only) {
   return { total, done, pct: total ? Math.round((done / total) * 100) : null };
 }
 
+// ---------- training programs ----------
+// A program is a habit with a list of exercises: it gets the same schedule, ticks, streaks and reminders.
+// What was ticked and noted on one day is kept in its own item: sess:<habit>:<date>.
+const programs = () => habits().filter((h) => h.data.program);
+const sessId = (h, d) => `sess:${h}:${d}`;
+const sess = (h, d) => { const s = items[sessId(h, d)]; return s && !s.deleted ? s.data : { habit: h, date: d, done: [], note: '' }; };
+const exLine = (x) => [x.sets && x.reps ? `${x.sets} × ${x.reps}` : x.sets ? `${x.sets} sets` : x.reps ? `${x.reps} reps` : '', x.time].filter(Boolean).join(' · ');
+function toggleEx(hid, xid) {
+  const t = today(), s = sess(hid, t), done = s.done.includes(xid) ? s.done.filter((i) => i !== xid) : [...s.done, xid];
+  put('sess', sessId(hid, t), { ...s, done });
+  const ex = items[hid].data.exercises || [];
+  if (ex.every((x) => done.includes(x.id)) && !isDone(hid, t)) toggleCheck(hid, t); // last exercise ticked: the program is done for today
+}
+
 // ---------- goals / todos ----------
+const goals = () => (sortMode('goal') === 'own' ? ordered('goal', all('goal'), (g) => g.data.title)
+  : all('goal').sort((a, b) => (goalPct(a) >= 100) - (goalPct(b) >= 100) || byName((g) => g.data.title)(a, b)));
 const goalPct = (g) => {
   const m = g.data.milestones || [];
   return m.length ? Math.round((m.filter((x) => x.done).length / m.length) * 100) : g.data.percent || 0;
@@ -145,14 +183,14 @@ function toggleTodo(id) {
   }
   put('todo', id, { ...d, done, doneAt: done ? today() : '' });
 }
-const openTodos = () => all('todo').filter((t) => !t.data.done).sort((a, b) =>
-  (a.data.due || '9999').localeCompare(b.data.due || '9999') || (b.data.priority ? 1 : 0) - (a.data.priority ? 1 : 0) || a.updated_at.localeCompare(b.updated_at));
-const todoRow = (t) => {
+const openTodos = () => { const l = all('todo').filter((t) => !t.data.done); return sortMode('todo') !== 'due' ? ordered('todo', l, (t) => t.data.title) : l.sort((a, b) =>
+  (a.data.due || '9999').localeCompare(b.data.due || '9999') || (b.data.priority ? 1 : 0) - (a.data.priority ? 1 : 0) || a.updated_at.localeCompare(b.updated_at)); };
+const todoRow = (t, extra = '') => {
   const d = dueText(t.data.due);
   return `<div class="row ${t.data.done ? 'done' : ''}">
     <button class="tick ${t.data.done ? 'on' : ''}" data-a="todo" data-id="${t.id}" aria-label="${t.data.done ? 'Mark not done' : 'Mark done'}"></button>
     <button class="txt" data-a="edit" data-kind="todo" data-id="${t.id}">${t.data.priority ? '<span class="flag">!</span>' : ''}${esc(t.data.title)}${REPEATS[t.data.repeat] && !t.data.done ? ` <span class="rep">↻ ${REPEATS[t.data.repeat]}</span>` : ''}</button>
-    ${d.t && !t.data.done ? `<span class="due ${d.late ? 'late' : ''}">${d.t}</span>` : ''}</div>`;
+    ${d.t && !t.data.done ? `<span class="due ${d.late ? 'late' : ''}">${d.t}</span>` : ''}${extra}</div>`;
 };
 
 // ---------- render ----------
@@ -162,7 +200,32 @@ function render() {
   document.body.classList.toggle('week', weekOpen() && !!cal);
   $('#weekday').textContent = fmt(t, { weekday: 'long' });
   $('#date').textContent = fmt(t, { day: 'numeric', month: 'long' });
+  document.querySelectorAll('.sortbtn').forEach((b) => { b.textContent = '⇅ ' + SORT_LABEL[sortMode(b.dataset.k)]; b.title = 'Change the order of this list'; });
   renderToday(t); renderHabits(t); renderTodos(); renderGoals(); renderStats(t); renderChrome();
+  if (!document.activeElement?.dataset?.sess) renderTrain(t); // don't redraw under a note that is being typed
+}
+
+function renderTrain(t) {
+  const ps = programs();
+  if (!ps.length) { $('#train-body').innerHTML = `<p class="empty">No programs yet. Add one per injury or workout, list its exercises, and tick it off like a habit.</p>`; return; }
+  $('#train-body').innerHTML = ps.map((h) => {
+    const ex = h.data.exercises || [], s = sess(h.id, t), open = isOpen(h.id), st = streak(h), n = ex.filter((x) => s.done.includes(x.id)).length;
+    const log = all('sess').filter((x) => x.data.habit === h.id && x.data.note && x.data.date < t).sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, 10);
+    return `<div class="goal prog">
+      <div class="goal-top">
+        <button class="tick ${isDone(h.id, t) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${t}" aria-label="Mark ${esc(h.data.name)} done today"></button>
+        <button class="fold" data-a="fold" data-id="${h.id}" aria-expanded="${open}"><i>${open ? '▾' : '▸'}</i><h3>${esc(h.data.name)}</h3></button>
+        ${ex.length ? `<span>${n}/${ex.length} today</span>` : ''}
+        <button class="edit" data-a="edit" data-kind="program" data-id="${h.id}" aria-label="Edit program ${esc(h.data.name)}">✎ Edit</button></div>
+      <p class="psub">${isWeekly(h) ? `${label(h)} · ${weekCount(h, t)}/${h.data.times} this week` : label(h)} · ${st ? `<em>${st} day streak</em>` : 'no streak yet'}</p>
+      ${!open ? '' : `${h.data.notes ? `<p class="pnote">${esc(h.data.notes)}</p>` : ''}
+        ${ex.length ? ex.map((x) => `<div class="row ${s.done.includes(x.id) ? 'done' : ''}">
+          <button class="tick ${s.done.includes(x.id) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="ex" data-h="${h.id}" data-x="${esc(x.id)}" aria-label="Toggle ${esc(x.name)}"></button>
+          <span class="txt"><b>${esc(x.name)}</b>${exLine(x) ? `<small>${esc(exLine(x))}</small>` : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span></div>`).join('') : `<p class="empty">No exercises yet. Add them with Edit.</p>`}
+        <label class="field daynote"><span>Note for today</span><input data-sess="${h.id}" value="${esc(s.note)}" maxlength="300" placeholder="How did it feel? Pain, weight used, changes…"></label>
+        ${log.length ? `<details><summary>Earlier notes (${log.length})</summary>${log.map((l) => `<p class="lognote"><time>${fmt(l.data.date, { day: 'numeric', month: 'short' })}</time>${esc(l.data.note)}</p>`).join('')}</details>` : ''}`}
+    </div>`;
+  }).join('');
 }
 
 function renderToday(t) {
@@ -185,7 +248,7 @@ function renderToday(t) {
       ${list.length ? `<div class="label">Today's habits</div>` + list.map((h) => `<div class="row">
         <button class="tick ${isDone(h.id, t) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${t}" aria-label="Toggle ${esc(h.data.name)}"></button>
         <span class="txt">${esc(h.data.name)}</span><span class="due">${isWeekly(h) ? `${weekCount(h, t)}/${h.data.times} this week` : streak(h) ? streak(h) + ' day streak' : ''}</span></div>`).join('') : ''}
-      ${dueNow.length ? `<div class="label">Due</div>` + dueNow.map(todoRow).join('') : ''}
+      ${dueNow.length ? `<div class="label">Due</div>` + dueNow.map((x) => todoRow(x)).join('') : ''}
     </div>
     <div class="label agenda-head"><span>Agenda</span>${cal ? `<button data-a="agenda" aria-expanded="${weekOpen()}">${weekOpen() ? 'Just today ▴' : 'Show 7 days ▾'}</button>` : ''}</div>${agendaHtml(t)}`;
 }
@@ -197,8 +260,8 @@ function renderHabits(t) {
   if (!hs.length) { $('#habits-body').innerHTML = `<p class="empty">No habits yet. Add one and tick it off each day you do it.</p>`; return; }
   $('#habits-body').innerHTML = `<div class="grid"><span></span>${days.map((d, i) => `<span class="dh ${d === t ? 'now' : ''}">${DAYS[i]}<b>${parse(d).getDate()}</b></span>`).join('')}
     ${hs.map((h) => { const s = streak(h); return `
-      <button class="hname" data-a="edit" data-kind="habit" data-id="${h.id}"><b>${esc(h.data.name)}</b>
-        <small>${isWeekly(h) ? `${weekCount(h, days[0])}/${h.data.times} ${weekOffset === 0 ? 'this week' : 'that week'}` : label(h)} · ${s ? `<em>${s} ${unit(h)} streak</em>` : 'no streak yet'}</small></button>
+      <div class="hwrap"><button class="hname" data-a="edit" data-kind="habit" data-id="${h.id}"><b>${esc(h.data.name)}</b>
+        <small>${isWeekly(h) ? `${weekCount(h, days[0])}/${h.data.times} ${weekOffset === 0 ? 'this week' : 'that week'}` : label(h)} · ${s ? `<em>${s} ${unit(h)} streak</em>` : 'no streak yet'}</small></button>${mv('habit', h.id)}</div>
       ${days.map((d) => planned(h, d)
         ? `<button class="cell ${isDone(h.id, d) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${d}" ${d > t ? 'disabled' : ''}
             aria-pressed="${isDone(h.id, d)}" aria-label="${esc(h.data.name)}, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"></button>`
@@ -208,21 +271,22 @@ function renderHabits(t) {
 function renderTodos() {
   const open = openTodos();
   const done = all('todo').filter((x) => x.data.done).sort((a, b) => (b.data.doneAt || '').localeCompare(a.data.doneAt || '') || b.updated_at.localeCompare(a.updated_at));
-  $('#todos-body').innerHTML = (open.length ? open.map(todoRow).join('') : `<p class="empty">Nothing open. Add a task above.</p>`) +
-    (done.length ? `<details><summary>Done (${done.length})</summary>${done.slice(0, 30).map(todoRow).join('')}</details>` : '');
+  $('#todos-body').innerHTML = (open.length ? open.map((x) => todoRow(x, mv('todo', x.id))).join('') : `<p class="empty">Nothing open. Add a task above.</p>`) +
+    (done.length ? `<details><summary>Done (${done.length})</summary>${done.slice(0, 30).map((x) => todoRow(x)).join('')}</details>` : '');
 }
 
 function renderGoals() {
-  const gs = all('goal').sort((a, b) => (goalPct(a) >= 100) - (goalPct(b) >= 100) || (a.data.due || '9999').localeCompare(b.data.due || '9999'));
+  const gs = goals();
   if (!gs.length) { $('#goals-body').innerHTML = `<p class="empty">No goals yet. Add one with a deadline and a few milestones.</p>`; return; }
   $('#goals-body').innerHTML = gs.map((g) => {
-    const p = goalPct(g), d = dueText(g.data.due), ms = g.data.milestones || [];
+    const p = goalPct(g), d = dueText(g.data.due), ms = g.data.milestones || [], open = isOpen(g.id);
     return `<div class="goal ${p >= 100 ? 'done' : ''}">
-      <div class="goal-top"><h3>${esc(g.data.title)}</h3>
-        ${d.t ? `<span class="${d.late && p < 100 ? 'late' : ''}">${p >= 100 ? 'done' : d.t}</span>` : ''}
+      <div class="goal-top"><button class="fold" data-a="fold" data-id="${g.id}" aria-expanded="${open}"><i>${open ? '▾' : '▸'}</i><h3>${esc(g.data.title)}</h3></button>
+        <span>${ms.length ? `${ms.filter((m) => m.done).length}/${ms.length}` : p + '%'}</span>
+        ${d.t ? `<span class="${d.late && p < 100 ? 'late' : ''}">${p >= 100 ? 'done' : d.t}</span>` : ''}${mv('goal', g.id)}
         <button class="edit" data-a="edit" data-kind="goal" data-id="${g.id}" aria-label="Edit goal ${esc(g.data.title)}">✎ Edit</button></div>
       <div class="bar"><i style="width:${p}%;${p >= 100 ? '--c:var(--ok)' : ''}"></i></div>
-      ${ms.length ? ms.map((m) => `<div class="row ${m.done ? 'done' : ''}">
+      ${!open ? '' : ms.length ? ms.map((m) => `<div class="row ${m.done ? 'done' : ''}">
           <button class="tick ${m.done ? 'on' : ''}" data-a="ms" data-id="${g.id}" data-m="${m.id}" aria-label="Toggle milestone"></button><span class="txt">${esc(m.text)}</span></div>`).join('')
         : `<label class="goal-pct"><input type="range" min="0" max="100" step="5" value="${p}" data-goal="${g.id}" aria-label="Progress"><span>${p}%</span></label>`}
     </div>`;
@@ -264,9 +328,20 @@ function renderStats(t) {
 // ---------- dialogs ----------
 const dlg = $('#dlg'), form = $('#dlg-form');
 let editing = null;
+const exRow = (x = {}) => `<div class="exrow" data-x="${esc(x.id || uid())}">
+  <input class="xname" placeholder="Exercise" maxlength="80" value="${esc(x.name)}" aria-label="Exercise name"><button type="button" data-a="exdel" aria-label="Remove exercise">✕</button>
+  <input class="xsets" placeholder="Sets" maxlength="12" value="${esc(x.sets)}" aria-label="Sets"><input class="xreps" placeholder="Reps" maxlength="20" value="${esc(x.reps)}" aria-label="Reps">
+  <input class="xtime" placeholder="Time" maxlength="20" value="${esc(x.time)}" aria-label="Time"><button type="button" data-a="exup" aria-label="Move exercise up">▲</button>
+  <input class="xnote" placeholder="Note: weight, band, tempo…" maxlength="200" value="${esc(x.note)}" aria-label="Note"></div>`;
 function openDialog(kind, id) {
   const it = id ? items[id] : null, d = it?.data || {};
+  if (kind === 'habit' && d.program) kind = 'program';
   editing = { kind, id };
+  const often = `<div class="field"><span>How often</span><div class="picks seg"><label><input type="radio" name="mode" value="days" ${d.mode === 'week' ? '' : 'checked'}><span>On set days</span></label>
+      <label><input type="radio" name="mode" value="week" ${d.mode === 'week' ? 'checked' : ''}><span>Times per week</span></label></div>
+      <div class="picks" id="pick-days">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="picks" id="pick-times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<label><input type="radio" name="times" value="${n}" ${(d.times || 3) === n ? 'checked' : ''}><span>${n}×</span></label>`).join('')}</div>
+      <p class="sched" id="sched"></p></div>`;
+  const colour = `<div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>`;
   const actions = `<div class="actions">${it ? `<button type="button" class="btn danger" data-a="delete">Delete</button>` : ''}<span class="sp"></span>
     <button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
   if (kind === 'reminders') {
@@ -283,11 +358,13 @@ function openDialog(kind, id) {
   }
   if (kind === 'habit') form.innerHTML = `<h3>${it ? 'Edit habit' : 'New habit'}</h3>
     <label class="field"><span>Name</span><input name="name" required maxlength="60" value="${esc(d.name)}" placeholder="e.g. Read 20 minutes"></label>
-    <div class="field"><span>How often</span><div class="picks seg"><label><input type="radio" name="mode" value="days" ${d.mode === 'week' ? '' : 'checked'}><span>On set days</span></label>
-      <label><input type="radio" name="mode" value="week" ${d.mode === 'week' ? 'checked' : ''}><span>Times per week</span></label></div>
-      <div class="picks" id="pick-days">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="picks" id="pick-times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<label><input type="radio" name="times" value="${n}" ${(d.times || 3) === n ? 'checked' : ''}><span>${n}×</span></label>`).join('')}</div>
-      <p class="sched" id="sched"></p></div>
-    <div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>${actions}`;
+    ${often}${colour}${actions}`;
+  if (kind === 'program') form.innerHTML = `<h3>${it ? 'Edit program' : 'New program'}</h3>
+    <label class="field"><span>Name</span><input name="name" required maxlength="60" value="${esc(d.name)}" placeholder="e.g. Knee rehab"></label>
+    <label class="field"><span>Notes (optional)</span><textarea name="notes" maxlength="2000" placeholder="What it is for, advice from your physio, what to avoid…">${esc(d.notes)}</textarea></label>
+    ${often}
+    <div class="field"><span>Exercises</span><div id="ex-list">${(d.exercises || []).map(exRow).join('')}</div><button type="button" class="btn ghost" data-a="exadd">+ Exercise</button></div>
+    ${colour}${actions}`;
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
     <div class="field"><span>Due date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Due date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
@@ -314,14 +391,21 @@ form.addEventListener('submit', () => {
     put('settings', 'settings', { enabled: !!f.get('enabled'), morning: f.get('morning') || '', evening: f.get('evening') || '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   } else if (kind === 'habit') {
     const days = f.getAll('days').map(Number);
-    put('habit', id || 'habit:' + uid(), { name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0],
+    put('habit', id || 'habit:' + uid(), { ...old, name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0],
       mode: f.get('mode') === 'week' ? 'week' : 'days', times: Number(f.get('times')) || 3, created: old.created || today() });
+  } else if (kind === 'program') {
+    const days = f.getAll('days').map(Number), v = (r, c) => r.querySelector(c).value.trim();
+    const exercises = [...form.querySelectorAll('.exrow')].map((r) => ({ id: r.dataset.x, name: v(r, '.xname'), sets: v(r, '.xsets'), reps: v(r, '.xreps'), time: v(r, '.xtime'), note: v(r, '.xnote') })).filter((x) => x.name);
+    const pid = id || 'habit:' + uid();
+    put('habit', pid, { ...old, program: true, name: f.get('name').trim(), notes: f.get('notes').trim(), exercises, days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+      color: f.get('color') || COLORS[0], mode: f.get('mode') === 'week' ? 'week' : 'days', times: Number(f.get('times')) || 3, created: old.created || today() });
+    if (!id) fold(pid); // a new program starts unfolded
   } else if (kind === 'todo') {
     put('todo', id, { ...old, title: f.get('title').trim(), due: f.get('due') || '', priority: !!f.get('priority'), repeat: f.get('repeat') || '' });
   } else if (kind === 'goal') {
     const prev = old.milestones || [];
     const milestones = f.get('ms').split('\n').map((s) => s.trim()).filter(Boolean).map((text) => prev.find((m) => m.text === text) || { id: uid(), text, done: false });
-    put('goal', id || 'goal:' + uid(), { title: f.get('title').trim(), due: f.get('due') || '', percent: old.percent || 0, milestones });
+    put('goal', id || 'goal:' + uid(), { ...old, title: f.get('title').trim(), due: f.get('due') || '', percent: old.percent || 0, milestones });
   }
 });
 
@@ -329,7 +413,14 @@ form.addEventListener('submit', () => {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a, id = el.dataset.id;
-  if (a === 'tab') { document.body.dataset.tab = el.dataset.t; localStorage.setItem('tally.tab', el.dataset.t); scrollTo(0, 0); }
+  if (a === 'tab') { delete document.body.dataset.dir; setTab(el.dataset.t); }
+  else if (a === 'sort') { const k = el.dataset.k, p = items.prefs?.data || {}; put('prefs', 'prefs', { ...p, sort: { ...p.sort, [k]: SORTS[k][(SORTS[k].indexOf(sortMode(k)) + 1) % SORTS[k].length] } }); }
+  else if (a === 'move') move(el.dataset.k, id, Number(el.dataset.n));
+  else if (a === 'fold') fold(id);
+  else if (a === 'ex') toggleEx(el.dataset.h, el.dataset.x);
+  else if (a === 'exadd') { $('#ex-list').insertAdjacentHTML('beforeend', exRow()); $('#ex-list').lastElementChild.querySelector('.xname').focus(); }
+  else if (a === 'exdel') el.closest('.exrow').remove();
+  else if (a === 'exup') { const r = el.closest('.exrow'); if (r.previousElementSibling) r.parentNode.insertBefore(r, r.previousElementSibling); }
   else if (a === 'week') { weekOffset = Math.min(0, weekOffset + Number(el.dataset.n)); render(); }
   else if (a === 'check') toggleCheck(el.dataset.h, el.dataset.d);
   else if (a === 'edit') openDialog(el.dataset.kind, id);
@@ -347,7 +438,25 @@ document.addEventListener('click', (e) => {
   else if (a === 'sync') sync();
 });
 document.addEventListener('input', (e) => { if (e.target.dataset.goal) e.target.nextElementSibling.textContent = e.target.value + '%'; });
-document.addEventListener('change', (e) => { const g = items[e.target.dataset.goal]; if (g) put('goal', g.id, { ...g.data, percent: Number(e.target.value) }); });
+document.addEventListener('change', (e) => {
+  const g = items[e.target.dataset.goal]; if (g) put('goal', g.id, { ...g.data, percent: Number(e.target.value) });
+  const h = e.target.dataset.sess; if (h) { e.target.blur(); put('sess', sessId(h, today()), { ...sess(h, today()), note: e.target.value.trim() }); }
+});
+// Phone: swipe left or right anywhere on the page to go to the next or previous tab.
+const TABS = ['today', 'habits', 'train', 'todos', 'goals', 'stats'];
+function setTab(t) { document.body.dataset.tab = t; localStorage.setItem('tally.tab', t); scrollTo(0, 0); }
+let swipe = null;
+addEventListener('touchstart', (e) => {
+  swipe = e.touches.length === 1 && !dlg.open && !e.target.closest('input, textarea, select, .heat, .tabs') ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null;
+}, { passive: true });
+addEventListener('touchend', (e) => {
+  const s = swipe; swipe = null;
+  if (!s || innerWidth > 760) return;
+  const dx = e.changedTouches[0].clientX - s.x, dy = e.changedTouches[0].clientY - s.y;
+  if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || Date.now() - s.t > 700) return;
+  const next = TABS[TABS.indexOf(document.body.dataset.tab) + (dx < 0 ? 1 : -1)];
+  if (next) { document.body.dataset.dir = dx < 0 ? 'l' : 'r'; setTab(next); }
+}, { passive: true });
 $('#todo-add').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target), title = f.get('title').trim(); if (!title) return;
