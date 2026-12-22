@@ -407,6 +407,24 @@ function timePick(name, value, label, optional) {
     <select name="${name}_h" aria-label="${label}, hour">${optional ? `<option value="">Off</option>` : ''}${[...Array(24)].map((_, i) => `<option ${two(i) === h ? 'selected' : ''}>${two(i)}</option>`).join('')}</select><b>:</b>
     <select name="${name}_m" aria-label="${label}, minutes">${mins.map((x) => `<option ${x === m ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>`;
 }
+// A date as three lists in the order day-month-year, for the same reason. The chosen date is kept as YYYY-MM-DD in a hidden field.
+function datePick(name, value, optional) {
+  const [y, m, d] = /^\d{4}-\d\d-\d\d$/.test(value || '') ? value.split('-') : ['', '', ''], Y = new Date().getFullYear();
+  const years = [...new Set([...Array(8)].map((_, i) => String(Y - 1 + i)).concat(y || []))].sort();
+  const opts = (list, sel) => (optional ? '<option value="">–</option>' : '') + list.map((x) => `<option ${x === sel ? 'selected' : ''}>${x}</option>`).join('');
+  return `<span class="datepick"><select data-p="d" aria-label="Day">${opts([...Array(31)].map((_, i) => two(i + 1)), d)}</select><b>-</b><select data-p="m" aria-label="Month">${opts([...Array(12)].map((_, i) => two(i + 1)), m)}</select><b>-</b><select data-p="y" aria-label="Year">${opts(years, y)}</select><input type="hidden" name="${name}" value="${y ? esc(value) : ''}"></span>`;
+}
+function setDate(pick, v) {
+  const [y, m, d] = v ? v.split('-') : ['', '', ''], sel = (p) => pick.querySelector(`[data-p=${p}]`);
+  if (y && ![...sel('y').options].some((o) => o.value === y)) sel('y').add(new Option(y));
+  sel('d').value = d; sel('m').value = m; sel('y').value = y; pick.querySelector('input').value = v;
+}
+document.addEventListener('change', (e) => {
+  const pick = e.target.closest?.('.datepick'); if (!pick || !e.target.dataset.p) return;
+  if (!e.target.value) return setDate(pick, ''); // choosing "–" clears the whole date
+  const get = (p) => pick.querySelector(`[data-p=${p}]`).value, t = today().split('-'), y = get('y') || t[0], m = get('m') || t[1]; // parts not chosen yet start at today
+  setDate(pick, `${y}-${m}-${two(Math.min(Number(get('d') || t[2]), new Date(Number(y), Number(m), 0).getDate()))}`); // 31 February becomes the last day of February
+});
 const timeOf = (f, name) => (f.get(name + '_h') ? `${f.get(name + '_h')}:${f.get(name + '_m') || '00'}` : '');
 const exRow = (x = {}) => `<div class="exrow" data-x="${esc(x.id || uid())}">
   <input class="xname" placeholder="Exercise" maxlength="80" value="${esc(x.name)}" aria-label="Exercise name"><button type="button" data-a="exdel" aria-label="Remove exercise">✕</button>
@@ -462,20 +480,20 @@ function openDialog(kind, id) {
   if (kind === 'event') { const now = new Date(), hh = (n) => String(n % 24).padStart(2, '0') + ':00', s = eventSeed || {}; eventSeed = null;
     form.innerHTML = `<h3>New calendar event</h3>
     <label class="field"><span>Title</span><input name="title" required maxlength="200" value="${esc(s.title)}"></label>
-    <label class="field"><span>Date</span><input name="date" type="date" required value="${esc(s.date || today())}"></label>
+    <div class="field"><span>Date</span>${datePick('date', s.date || today())}</div>
     <label class="check"><input type="checkbox" name="allday"> All day</label>
     <div class="daterow" id="ev-times">${timePick('start', hh(now.getHours() + 1), 'From')}${timePick('end', hh(now.getHours() + 2), 'Until')}</div>
     <p class="hint" id="ev-status">Goes into your main Google Calendar.</p>
     <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Add to calendar</button></div>`; }
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
-    <div class="field"><span>Due date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Due date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
+    <div class="field"><span>Due date (optional)</span><div class="daterow">${datePick('due', d.due, true)}<button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="field"><span>Repeat</span><select name="repeat"><option value="">Doesn't repeat</option>${Object.entries(REPEATS).map(([k, v]) => `<option value="${k}" ${d.repeat === k ? 'selected' : ''}>${v[0].toUpperCase() + v.slice(1)}</option>`).join('')}</select></label>
     <label class="check"><input type="checkbox" name="priority" ${d.priority ? 'checked' : ''}> Important</label>
     ${user ? `<p><button type="button" class="btn ghost" data-a="toevent">Put in Google Calendar…</button></p>` : ''}${actions}`;
   if (kind === 'goal') form.innerHTML = `<h3>${it ? 'Edit goal' : 'New goal'}</h3>
     <label class="field"><span>Goal</span><input name="title" required maxlength="120" value="${esc(d.title)}" placeholder="e.g. Run 10 km"></label>
-    <div class="field"><span>Target date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Target date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
+    <div class="field"><span>Target date (optional)</span><div class="daterow">${datePick('due', d.due, true)}<button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="field"><span>Milestones, one per line (optional)</span><textarea name="ms" placeholder="Leave empty to set progress with a slider">${esc((d.milestones || []).map((m) => m.text).join('\n'))}</textarea></label>${actions}`;
   showSched();
   dlg.showModal();
@@ -551,8 +569,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'todo') toggleTodo(id);
   else if (a === 'ms') { const g = items[id]; put('goal', id, { ...g.data, milestones: g.data.milestones.map((m) => (m.id === el.dataset.m ? { ...m, done: !m.done } : m)) }); }
   else if (a === 'agenda') { localStorage.setItem('tally.week', weekOpen() ? '0' : '1'); render(); }
-  else if (a === 'duetoggle') { const i = $('#todo-add').elements.due; i.hidden = !i.hidden; if (i.hidden) i.value = ''; else i.focus(); el.textContent = i.hidden ? '+ date' : 'no date'; }
-  else if (a === 'cleardate') form.elements.due.value = '';
+  else if (a === 'duetoggle') { const p = $('#quick-due'); p.hidden = !p.hidden; setDate(p.firstElementChild, p.hidden ? '' : today()); el.textContent = p.hidden ? '+ date' : 'no date'; }
+  else if (a === 'cleardate') setDate(form.querySelector('.datepick'), '');
   else if (a === 'pushon') enablePush();
   else if (a === 'pushtest') testPush();
   else if (a === 'signin') signIn();
@@ -603,7 +621,7 @@ $('#todo-add').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target), title = f.get('title').trim(); if (!title) return;
   put('todo', 'todo:' + uid(), { title, due: f.get('due') || '', priority: false, done: false, doneAt: '' });
-  e.target.reset(); e.target.elements.due.hidden = true; e.target.querySelector('.datebtn').textContent = '+ date'; e.target.elements.title.focus();
+  e.target.reset(); $('#quick-due').hidden = true; setDate($('#quick-due').firstElementChild, ''); e.target.querySelector('.datebtn').textContent = '+ date'; e.target.elements.title.focus();
 });
 
 // ---------- sync (Supabase) ----------
@@ -784,6 +802,7 @@ function agendaHtml(t) {
 
 // ---------- start ----------
 document.body.dataset.tab = localStorage.getItem('tally.tab') || 'today';
+$('#quick-due').innerHTML = datePick('due', '', true);
 render();
 setTab(document.body.dataset.tab);
 fillAllSynopses();

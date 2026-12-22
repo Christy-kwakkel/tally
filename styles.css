@@ -62,6 +62,11 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; display: grid; g
 .ev { display: grid; grid-template-columns: 58px 1fr auto; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); align-items: start; }
 .ev a { text-decoration: none; color: inherit; min-width: 0; }
 .evx { width: 24px; height: 24px; border-radius: 7px; font-size: 11px; color: var(--muted); } .evx:hover { color: var(--accent); background: var(--soft); }
+.datepick { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; } .datepick b { color: var(--muted); }
+.datepick select { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 9px 2px 9px 6px; }
+.datepick select[data-p=y] { flex: 1.7; } .field .datepick select { padding: 9px 2px 9px 6px; }
+.field > span.datepick { display: flex; margin: 0; font-size: inherit; font-weight: 400; color: inherit; text-transform: none; letter-spacing: 0; } .field .datepick select { width: auto; }
+.quick { flex-wrap: wrap; } .quick > input { flex: 1; } #quick-due { order: 9; width: 100%; display: flex; }
 .timepick { display: flex; align-items: center; gap: 6px; } .timepick select { flex: 1; } .timepick b { color: var(--muted); }
 .ev time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); padding-top: 1px; }
 .ev span { border-left: 3px solid var(--c, var(--accent)); padding-left: 9px; overflow-wrap: anywhere; }
