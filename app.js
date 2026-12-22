@@ -30,8 +30,8 @@ function put(kind, id, data, deleted = false) {
 
 // ---------- habits ----------
 // Lists are A–Z by default; "My order" uses a number kept on each item, changed with the arrows.
-const SORTS = { habit: ['az', 'own'], todo: ['az', 'due', 'own'], goal: ['az', 'own'] };
-const SORT_LABEL = { az: 'A–Z', own: 'My order', due: 'By date' };
+const SORTS = { habit: ['az', 'own'], todo: ['az', 'due', 'own'], goal: ['az', 'own'], book: ['az', 'recent'] };
+const SORT_LABEL = { az: 'A–Z', own: 'My order', due: 'By date', recent: 'Newest first' };
 const sortMode = (k) => { const m = items.prefs?.data.sort?.[k]; return SORTS[k].includes(m) ? m : 'az'; };
 const byName = (f) => (a, b) => f(a).localeCompare(f(b), undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id);
 const ordered = (k, list, f) => list.sort(sortMode(k) === 'own' ? (a, b) => (a.data.order ?? 1e9) - (b.data.order ?? 1e9) || byName(f)(a, b) : byName(f));
@@ -147,6 +147,39 @@ function toggleEx(hid, xid) {
   if (ex.every((x) => done.includes(x.id)) && !isDone(hid, t)) toggleCheck(hid, t); // last exercise ticked: the program is done for today
 }
 
+// ---------- water ----------
+// One item per day (water:<date>) holding the millilitres drunk; goal and glass size live in the synced preferences.
+const waterPrefs = () => ({ goal: 2000, glass: 250, ...(items.prefs?.data.water || {}) });
+const waterOn = (d) => { const w = items['water:' + d]; return w && !w.deleted ? w.data.ml : 0; };
+const addWater = (n) => { const t = today(); put('water', 'water:' + t, { date: t, ml: Math.max(0, waterOn(t) + n) }); };
+const litres = (ml) => (ml / 1000).toLocaleString('en-GB', { maximumFractionDigits: 2 }) + ' l';
+
+// ---------- books ----------
+const SHELVES = { reading: 'Reading now', read: 'Read', want: 'Want to read' };
+const books = (st) => { const l = all('book').filter((b) => b.data.status === st), when = (b) => b.data.finished || b.data.added || '';
+  return sortMode('book') === 'recent' ? l.sort((a, b) => when(b).localeCompare(when(a)) || byName((x) => x.data.title)(a, b)) : ordered('book', l, (b) => b.data.title); };
+const spine = (s) => COLORS[[...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % COLORS.length];
+const bookHtml = (b) => `<button class="book" data-a="edit" data-kind="book" data-id="${b.id}" aria-label="${esc(b.data.title)}">
+  <span class="stand"><span class="cv" style="--c:${spine(b.data.title)}"><em>${esc(b.data.title)}</em>${/^https:\/\//.test(b.data.cover || '') ? `<img src="${esc(b.data.cover)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span></span>
+  <span class="cap"><b>${esc(b.data.title)}</b>${esc(b.data.author)}${b.data.rating ? `<i>${'★'.repeat(b.data.rating)}</i>` : ''}</span></button>`;
+async function lookupBook() {
+  const box = $('#book-results'), q = [form.elements.title.value, form.elements.author.value].join(' ').trim();
+  if (!q) { box.textContent = 'Type a title first.'; return; }
+  box.textContent = 'Searching…';
+  try {
+    const r = await fetch('https://openlibrary.org/search.json?limit=6&fields=title,author_name,cover_i,first_publish_year&q=' + encodeURIComponent(q)).then((x) => x.json());
+    box.innerHTML = r.docs.length ? r.docs.map((d) => { const c = d.cover_i ? `https://covers.openlibrary.org/b/id/${Number(d.cover_i)}-M.jpg` : '', au = (d.author_name || []).slice(0, 2).join(', ');
+      return `<button type="button" class="bres" data-a="bookpick" data-t="${esc(d.title)}" data-au="${esc(au)}" data-c="${c}">${c ? `<img src="${c}" alt="" loading="lazy">` : '<i></i>'}<span><b>${esc(d.title)}</b><small>${esc([au, d.first_publish_year].filter(Boolean).join(' · '))}</small></span></button>`; }).join('')
+      : 'Nothing found. You can still save the book without a cover.';
+  } catch { box.textContent = 'Could not search right now. You can still save the book without a cover.'; }
+}
+function renderBooks(t) {
+  const n = all('book').length, year = t.slice(0, 4), thisYear = all('book').filter((b) => b.data.status === 'read' && (b.data.finished || '').startsWith(year)).length;
+  if (!n) { $('#books-body').innerHTML = `<p class="empty">Your shelf is empty. Add a book you are reading, have read or want to read.</p>`; return; }
+  $('#books-body').innerHTML = Object.entries(SHELVES).map(([st, name]) => { const l = books(st); return !l.length ? '' :
+    `<div class="label">${name} · ${l.length}${st === 'read' ? ` · ${thisYear} in ${year}` : ''}</div><div class="shelf">${l.map(bookHtml).join('')}</div>`; }).join('');
+}
+
 // ---------- goals / todos ----------
 const goals = () => (sortMode('goal') === 'own' ? ordered('goal', all('goal'), (g) => g.data.title)
   : all('goal').sort((a, b) => (goalPct(a) >= 100) - (goalPct(b) >= 100) || byName((g) => g.data.title)(a, b)));
@@ -201,7 +234,7 @@ function render() {
   $('#weekday').textContent = fmt(t, { weekday: 'long' });
   $('#date').textContent = fmt(t, { day: 'numeric', month: 'long' });
   document.querySelectorAll('.sortbtn').forEach((b) => { b.textContent = '⇅ ' + SORT_LABEL[sortMode(b.dataset.k)]; b.title = 'Change the order of this list'; });
-  renderToday(t); renderHabits(t); renderTodos(); renderGoals(); renderStats(t); renderChrome();
+  renderToday(t); renderHabits(t); renderTodos(); renderGoals(); renderBooks(t); renderStats(t); renderChrome();
   if (!document.activeElement?.dataset?.sess) renderTrain(t); // don't redraw under a note that is being typed
 }
 
@@ -244,6 +277,11 @@ function renderToday(t) {
       <div><p class="big">${msg}</p>
         <p class="sub">${dueNow.length ? `${dueNow.length} task${dueNow.length > 1 ? 's' : ''} due` : 'Nothing due'} · ${todos.length} open</p></div>
     </div>
+    <div class="water"><div class="water-top"><span class="label">Water</span><b>${litres(waterOn(t))}</b><span>of ${litres(waterPrefs().goal)}</span>
+        <button class="edit" data-a="edit" data-kind="water" aria-label="Water settings">✎</button></div>
+      <div class="bar"><i style="width:${Math.min(100, (waterOn(t) / waterPrefs().goal) * 100)}%;--c:${waterOn(t) >= waterPrefs().goal ? 'var(--ok)' : '#4a90c9'}"></i></div>
+      <div class="water-btns"><button data-a="water" data-n="${waterPrefs().glass}">+ glass <small>${waterPrefs().glass} ml</small></button><button data-a="water" data-n="500">+ 500 ml</button>
+        <button data-a="water" data-n="${-waterPrefs().glass}" aria-label="Take one glass off" ${waterOn(t) ? '' : 'disabled'}>−</button></div></div>
     <div class="mobile-only">
       ${list.length ? `<div class="label">Today's habits</div>` + list.map((h) => `<div class="row">
         <button class="tick ${isDone(h.id, t) ? 'on' : ''}" style="--c:${esc(h.data.color)}" data-a="check" data-h="${h.id}" data-d="${t}" aria-label="Toggle ${esc(h.data.name)}"></button>
@@ -307,15 +345,19 @@ function renderStats(t) {
   const perWeek = weeks.map((ws) => all('todo').filter((x) => x.data.done && x.data.doneAt >= ws && x.data.doneAt <= addDays(ws, 6)).length);
   const max = Math.max(1, ...perWeek);
   const pc = (r) => (r.pct === null ? '–' : r.pct + '%');
+  const wdays = [...Array(7)].map((_, i) => addDays(t, i - 6)), wmax = Math.max(waterPrefs().goal, ...wdays.map(waterOn));
   $('#stats-body').innerHTML = `<div class="stats">
     <div class="nums">
       <div class="stat"><b>${pc(w)}</b><span>habits, last 7 days</span></div>
       <div class="stat"><b>${pc(m)}</b><span>habits, last 30 days</span></div>
       <div class="stat"><b>${best}</b><span>longest current streak</span></div>
       <div class="stat"><b>${perWeek[7]}</b><span>tasks done this week</span></div>
+      <div class="stat"><b>${litres(Math.round(wdays.reduce((n, d) => n + waterOn(d), 0) / 7))}</b><span>water a day, last 7 days</span></div>
+      <div class="stat"><b>${all('book').filter((b) => b.data.status === 'read' && (b.data.finished || '').startsWith(t.slice(0, 4))).length}</b><span>books read this year</span></div>
     </div>
     <div><div class="label">Last 16 weeks</div><div class="heat">${heat}</div></div>
     <div><div class="label">Tasks done per week</div><div class="cols">${perWeek.map((n, i) => `<div>${n || ''}<i style="height:${(n / max) * 70}%"></i>${fmt(weeks[i], { day: 'numeric', month: 'numeric' })}</div>`).join('')}</div></div>
+    <div><div class="label">Water, last 7 days</div><div class="cols">${wdays.map((d) => `<div>${waterOn(d) ? (waterOn(d) / 1000).toFixed(1) : ''}<i style="height:${(waterOn(d) / wmax) * 70}%;background:${waterOn(d) >= waterPrefs().goal ? 'var(--ok)' : '#4a90c9'}"></i>${fmt(d, { weekday: 'short' })}</div>`).join('')}</div></div>
     <div class="per"><div class="label">Per habit</div>${hs.length ? `<div class="ptable">
       <div class="prow phead"><span>Habit</span><span>Last 30 days</span><span>Streak now</span><span>Longest</span><span>Times done</span></div>
       ${hs.map((h) => { const r = rate(addDays(t, -29), t, h), days = (n) => `${n} ${unit(h)}${n === 1 ? '' : 's'}`; return `<div class="prow">
@@ -365,6 +407,20 @@ function openDialog(kind, id) {
     ${often}
     <div class="field"><span>Exercises</span><div id="ex-list">${(d.exercises || []).map(exRow).join('')}</div><button type="button" class="btn ghost" data-a="exadd">+ Exercise</button></div>
     ${colour}${actions}`;
+  const plain = `<div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
+  if (kind === 'water') form.innerHTML = `<h3>Water</h3>
+    <label class="field"><span>Drunk today (ml)</span><input name="ml" type="number" min="0" max="20000" step="50" value="${waterOn(today())}"></label>
+    <label class="field"><span>Daily goal (ml)</span><input name="goal" type="number" min="250" max="10000" step="50" value="${waterPrefs().goal}"></label>
+    <label class="field"><span>Size of your glass or bottle (ml)</span><input name="glass" type="number" min="50" max="2000" step="10" value="${waterPrefs().glass}"></label>${plain}`;
+  if (kind === 'book') form.innerHTML = `<h3>${it ? 'Edit book' : 'New book'}</h3>
+    <label class="field"><span>Title</span><input name="title" required maxlength="160" value="${esc(d.title)}"></label>
+    <label class="field"><span>Author (optional)</span><input name="author" maxlength="120" value="${esc(d.author)}"></label>
+    <div class="field"><button type="button" class="btn ghost" data-a="booklook">Find the cover</button><div id="book-results"></div></div>
+    <label class="field"><span>Shelf</span><select name="status">${Object.entries(SHELVES).map(([k, v]) => `<option value="${k}" ${(d.status || 'reading') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label class="field"><span>Finished on (for books you have read)</span><input name="finished" type="date" value="${esc(d.finished)}"></label>
+    <label class="field"><span>Rating</span><select name="rating"><option value="0">No rating</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${d.rating === n ? 'selected' : ''}>${'★'.repeat(n)}</option>`).join('')}</select></label>
+    <label class="field"><span>Notes (optional)</span><textarea name="notes" maxlength="4000">${esc(d.notes)}</textarea></label>
+    <label class="field"><span>Cover image link (filled in by Find the cover)</span><input name="cover" type="url" maxlength="400" value="${esc(d.cover)}" placeholder="https://…"></label>${actions}`;
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
     <div class="field"><span>Due date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Due date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
@@ -389,6 +445,14 @@ form.addEventListener('submit', () => {
   const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
   if (kind === 'reminders') {
     put('settings', 'settings', { enabled: !!f.get('enabled'), morning: f.get('morning') || '', evening: f.get('evening') || '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  } else if (kind === 'water') {
+    const num = (k, lo, hi, def) => Math.min(hi, Math.max(lo, Math.round(Number(f.get(k))) || def)), p = items.prefs?.data || {};
+    items.prefs = { id: 'prefs', kind: 'prefs', deleted: false, dirty: true, updated_at: new Date().toISOString(), data: { ...p, water: { goal: num('goal', 250, 10000, 2000), glass: num('glass', 50, 2000, 250) } } };
+    put('water', 'water:' + today(), { date: today(), ml: Math.min(20000, Math.max(0, Math.round(Number(f.get('ml'))) || 0)) });
+  } else if (kind === 'book') {
+    const status = SHELVES[f.get('status')] ? f.get('status') : 'reading', cover = f.get('cover').trim();
+    put('book', id || 'book:' + uid(), { ...old, title: f.get('title').trim(), author: f.get('author').trim(), status, finished: status === 'read' ? f.get('finished') || old.finished || today() : '',
+      rating: Number(f.get('rating')) || 0, notes: f.get('notes').trim(), cover: /^https:\/\//.test(cover) ? cover : '', added: old.added || today() });
   } else if (kind === 'habit') {
     const days = f.getAll('days').map(Number);
     put('habit', id || 'habit:' + uid(), { ...old, name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0],
@@ -417,6 +481,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'sort') { const k = el.dataset.k, p = items.prefs?.data || {}; put('prefs', 'prefs', { ...p, sort: { ...p.sort, [k]: SORTS[k][(SORTS[k].indexOf(sortMode(k)) + 1) % SORTS[k].length] } }); }
   else if (a === 'move') move(el.dataset.k, id, Number(el.dataset.n));
   else if (a === 'fold') fold(id);
+  else if (a === 'water') addWater(Number(el.dataset.n));
+  else if (a === 'booklook') lookupBook();
+  else if (a === 'bookpick') { form.elements.title.value = el.dataset.t; if (el.dataset.au) form.elements.author.value = el.dataset.au; form.elements.cover.value = el.dataset.c; $('#book-results').innerHTML = el.dataset.c ? 'Cover added.' : 'This edition has no cover; a plain one is used.'; }
   else if (a === 'ex') toggleEx(el.dataset.h, el.dataset.x);
   else if (a === 'exadd') { $('#ex-list').insertAdjacentHTML('beforeend', exRow()); $('#ex-list').lastElementChild.querySelector('.xname').focus(); }
   else if (a === 'exdel') el.closest('.exrow').remove();
@@ -443,7 +510,7 @@ document.addEventListener('change', (e) => {
   const h = e.target.dataset.sess; if (h) { e.target.blur(); put('sess', sessId(h, today()), { ...sess(h, today()), note: e.target.value.trim() }); }
 });
 // Phone: swipe left or right anywhere on the page to go to the next or previous tab.
-const TABS = ['today', 'habits', 'train', 'todos', 'goals', 'stats'];
+const TABS = ['today', 'habits', 'train', 'todos', 'goals', 'books', 'stats'];
 function setTab(t) { document.body.dataset.tab = t; localStorage.setItem('tally.tab', t); scrollTo(0, 0); }
 let swipe = null;
 addEventListener('touchstart', (e) => {

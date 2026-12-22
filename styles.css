@@ -34,8 +34,8 @@ button.chip { background: var(--ink); color: var(--paper); border-color: var(--i
 button.chip::before { display: none; }
 
 main { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; display: grid; gap: 16px;
-  grid-template-columns: 340px 1fr 1fr; grid-template-areas: "today habits habits" "today train train" "today todos goals" "stats stats stats"; align-items: start; }
-#today { grid-area: today; } #habits { grid-area: habits; } #todos { grid-area: todos; } #goals { grid-area: goals; } #stats { grid-area: stats; } #train { grid-area: train; }
+  grid-template-columns: 340px 1fr 1fr; grid-template-areas: "today habits habits" "today train train" "today todos goals" "books books books" "stats stats stats"; align-items: start; }
+#today { grid-area: today; } #habits { grid-area: habits; } #todos { grid-area: todos; } #goals { grid-area: goals; } #stats { grid-area: stats; } #train { grid-area: train; } #books { grid-area: books; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; min-width: 0;
   box-shadow: 0 1px 0 var(--line); animation: rise .5s both; }
 .panel:nth-child(2) { animation-delay: .06s; } .panel:nth-child(3) { animation-delay: .12s; }
@@ -198,10 +198,34 @@ footer button { text-decoration: underline; color: inherit; }
 #ex-list:empty { display: none; } #ex-list + .btn { margin-top: 8px; }
 @keyframes slide-l { from { opacity: 0; transform: translateX(28px); } } @keyframes slide-r { from { opacity: 0; transform: translateX(-28px); } }
 
+/* Water and bookshelf */
+.water { margin: 4px 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.water-top { display: flex; align-items: baseline; gap: 8px; } .water-top .label { flex: 1; margin: 0; }
+.water-top b { font: 600 20px var(--serif); } .water-top span:not(.label) { font-size: 13px; color: var(--muted); }
+.water-btns { display: flex; gap: 8px; margin-top: 6px; }
+.water-btns button { flex: 1; padding: 8px 6px; border: 1px solid var(--line); border-radius: 9px; font-weight: 600; font-size: 14px; background: var(--card); }
+.water-btns button:last-child { flex: none; width: 42px; } .water-btns button:disabled { opacity: .35; } .water-btns small { font-weight: 400; color: var(--muted); }
+.water-btns button:active { transform: scale(.96); }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 16px 0; margin: 4px 0 18px; }
+.book { display: block; text-align: center; min-width: 0; }
+.stand { display: flex; justify-content: center; align-items: flex-end; height: 142px; padding: 0 8px; border-bottom: 7px solid #8a6a52; box-shadow: 0 5px 6px -4px rgba(0, 0, 0, .35); }
+.cv { position: relative; width: 84px; height: 126px; border-radius: 2px 4px 4px 2px; overflow: hidden; background: var(--c); display: flex; align-items: center; justify-content: center;
+  box-shadow: inset 4px 0 0 rgba(0, 0, 0, .18), 2px 0 5px rgba(0, 0, 0, .25); transition: transform .15s; }
+.book:hover .cv { transform: translateY(-4px); }
+.cv em { font: 600 12px/1.25 var(--serif); font-style: normal; color: #fff; padding: 8px 6px 8px 10px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.cv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cap { display: block; padding: 8px 6px 0; font-size: 11px; color: var(--muted); line-height: 1.3; overflow-wrap: anywhere; }
+.cap b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; color: var(--ink); }
+.cap i { display: block; font-style: normal; color: var(--warn); letter-spacing: 1px; }
+#book-results { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.bres { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 6px 0; border-top: 1px solid var(--line); }
+.bres img, .bres > i { width: 34px; height: 50px; object-fit: cover; border-radius: 3px; background: var(--soft); flex: none; }
+.bres b { display: block; color: var(--ink); } .bres small { color: var(--muted); }
+
 .tabs { display: none; }
 
 @media (min-width: 761px) {
-  body.week main { grid-template-areas: "today today today" "habits habits habits" "train train train" "todos goals goals" "stats stats stats"; }
+  body.week main { grid-template-areas: "today today today" "habits habits habits" "train train train" "todos goals goals" "books books books" "stats stats stats"; }
   body.week .agenda { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0 14px; }
   body.week .agenda .day { border-left: 1px solid var(--line); padding-left: 12px; min-width: 0; }
   body.week .agenda .day:first-child { border: 0; padding-left: 0; }
@@ -210,8 +234,8 @@ footer button { text-decoration: underline; color: inherit; }
   body.week .agenda .empty { font-size: 13px; padding: 6px 0; }
 }
 @media (max-width: 1100px) and (min-width: 761px) {
-  body.week main { grid-template-areas: "today today" "habits habits" "train train" "todos goals" "stats stats" !important; }
-  main { grid-template-columns: 300px 1fr; grid-template-areas: "today habits" "today train" "today todos" "goals goals" "stats stats"; }
+  body.week main { grid-template-areas: "today today" "habits habits" "train train" "todos goals" "books books" "stats stats" !important; }
+  main { grid-template-columns: 300px 1fr; grid-template-areas: "today habits" "today train" "today todos" "goals goals" "books books" "stats stats"; }
 }
 @media (max-width: 1100px) { .stats { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) {
@@ -219,7 +243,7 @@ footer button { text-decoration: underline; color: inherit; }
   main { display: block; padding: 0 12px 96px; }
   .panel { display: none; padding: 16px 14px; animation-delay: 0s !important; }
   body[data-tab=today] #today, body[data-tab=habits] #habits, body[data-tab=todos] #todos,
-  body[data-tab=goals] #goals, body[data-tab=stats] #stats, body[data-tab=train] #train { display: block; }
+  body[data-tab=goals] #goals, body[data-tab=stats] #stats, body[data-tab=train] #train, body[data-tab=books] #books { display: block; }
   body[data-dir=l] .panel { animation-name: slide-l; animation-duration: .22s; } body[data-dir=r] .panel { animation-name: slide-r; animation-duration: .22s; }
   .mobile-only { display: block; }
   .grid { grid-template-columns: repeat(7, 1fr); gap: 6px; justify-items: center; }
@@ -235,11 +259,11 @@ footer button { text-decoration: underline; color: inherit; }
   .prow .pname, .prow .pbar { grid-column: 1 / -1; }
   .prow span[data-l]::before { content: attr(data-l); display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
   footer { padding-bottom: 100px; }
-  .tabs { display: grid; grid-template-columns: repeat(6, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  .tabs { display: grid; grid-template-columns: repeat(7, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
     background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line);
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
   .tabs button { display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 11px; color: var(--muted); padding: 5px 0; border-radius: 10px; }
   .tabs i { font-style: normal; font-size: 17px; line-height: 22px; height: 22px; letter-spacing: -1px; }
   body[data-tab=today] .tabs [data-t=today], body[data-tab=habits] .tabs [data-t=habits], body[data-tab=todos] .tabs [data-t=todos],
-  body[data-tab=goals] .tabs [data-t=goals], body[data-tab=stats] .tabs [data-t=stats], body[data-tab=train] .tabs [data-t=train] { color: var(--accent); font-weight: 600; }
+  body[data-tab=goals] .tabs [data-t=goals], body[data-tab=stats] .tabs [data-t=stats], body[data-tab=train] .tabs [data-t=train], body[data-tab=books] .tabs [data-t=books] { color: var(--accent); font-weight: 600; }
 }
