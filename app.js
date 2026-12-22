@@ -288,7 +288,7 @@ function renderToday(t) {
         <span class="txt">${esc(h.data.name)}</span><span class="due">${isWeekly(h) ? `${weekCount(h, t)}/${h.data.times} this week` : streak(h) ? streak(h) + ' day streak' : ''}</span></div>`).join('') : ''}
       ${dueNow.length ? `<div class="label">Due</div>` + dueNow.map((x) => todoRow(x)).join('') : ''}
     </div>
-    <div class="label agenda-head"><span>Agenda</span>${cal ? `<button data-a="agenda" aria-expanded="${weekOpen()}">${weekOpen() ? 'Just today ▴' : 'Show 7 days ▾'}</button>` : ''}</div>${agendaHtml(t)}`;
+    <div class="label agenda-head"><span>Agenda</span>${user ? `<button data-a="edit" data-kind="event">+ Event</button>` : ''}${cal ? `<button data-a="agenda" aria-expanded="${weekOpen()}">${weekOpen() ? 'Just today ▴' : 'Show 7 days ▾'}</button>` : ''}</div>${agendaHtml(t)}`;
 }
 
 function renderHabits(t) {
@@ -381,7 +381,7 @@ function openDialog(kind, id) {
   editing = { kind, id };
   const often = `<div class="field"><span>How often</span><div class="picks seg"><label><input type="radio" name="mode" value="days" ${d.mode === 'week' ? '' : 'checked'}><span>On set days</span></label>
       <label><input type="radio" name="mode" value="week" ${d.mode === 'week' ? 'checked' : ''}><span>Times per week</span></label></div>
-      <div class="picks" id="pick-days">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!it || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="picks" id="pick-times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<label><input type="radio" name="times" value="${n}" ${(d.times || 3) === n ? 'checked' : ''}><span>${n}×</span></label>`).join('')}</div>
+      <div class="picks" id="pick-days">${DAYS.map((l, i) => `<label><input type="checkbox" name="days" value="${i}" ${!d.days || d.days.includes(i) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div><div class="picks" id="pick-times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<label><input type="radio" name="times" value="${n}" ${(d.times || 3) === n ? 'checked' : ''}><span>${n}×</span></label>`).join('')}</div>
       <p class="sched" id="sched"></p></div>`;
   const colour = `<div class="field"><span>Colour</span><div class="picks colors">${COLORS.map((c, i) => `<label><input type="radio" name="color" value="${c}" ${(d.color || COLORS[habits().length % COLORS.length]) === c ? 'checked' : ''} aria-label="Colour ${i + 1}"><span style="--c:${c}"></span></label>`).join('')}</div></div>`;
   const actions = `<div class="actions">${it ? `<button type="button" class="btn danger" data-a="delete">Delete</button>` : ''}<span class="sp"></span>
@@ -421,11 +421,20 @@ function openDialog(kind, id) {
     <label class="field"><span>Rating</span><select name="rating"><option value="0">No rating</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${d.rating === n ? 'selected' : ''}>${'★'.repeat(n)}</option>`).join('')}</select></label>
     <label class="field"><span>Notes (optional)</span><textarea name="notes" maxlength="4000">${esc(d.notes)}</textarea></label>
     <label class="field"><span>Cover image link (filled in by Find the cover)</span><input name="cover" type="url" maxlength="400" value="${esc(d.cover)}" placeholder="https://…"></label>${actions}`;
+  if (kind === 'event') { const now = new Date(), hh = (n) => String(n % 24).padStart(2, '0') + ':00', s = eventSeed || {}; eventSeed = null;
+    form.innerHTML = `<h3>New calendar event</h3>
+    <label class="field"><span>Title</span><input name="title" required maxlength="200" value="${esc(s.title)}"></label>
+    <label class="field"><span>Date</span><input name="date" type="date" required value="${esc(s.date || today())}"></label>
+    <label class="check"><input type="checkbox" name="allday"> All day</label>
+    <div class="daterow" id="ev-times"><label class="field"><span>From</span><input name="start" type="time" value="${hh(now.getHours() + 1)}"></label><label class="field"><span>Until</span><input name="end" type="time" value="${hh(now.getHours() + 2)}"></label></div>
+    <p class="hint" id="ev-status">Goes into your main Google Calendar.</p>
+    <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Add to calendar</button></div>`; }
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
     <label class="field"><span>Task</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
     <div class="field"><span>Due date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Due date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="field"><span>Repeat</span><select name="repeat"><option value="">Doesn't repeat</option>${Object.entries(REPEATS).map(([k, v]) => `<option value="${k}" ${d.repeat === k ? 'selected' : ''}>${v[0].toUpperCase() + v.slice(1)}</option>`).join('')}</select></label>
-    <label class="check"><input type="checkbox" name="priority" ${d.priority ? 'checked' : ''}> Important</label>${actions}`;
+    <label class="check"><input type="checkbox" name="priority" ${d.priority ? 'checked' : ''}> Important</label>
+    ${user ? `<p><button type="button" class="btn ghost" data-a="toevent">Put in Google Calendar…</button></p>` : ''}${actions}`;
   if (kind === 'goal') form.innerHTML = `<h3>${it ? 'Edit goal' : 'New goal'}</h3>
     <label class="field"><span>Goal</span><input name="title" required maxlength="120" value="${esc(d.title)}" placeholder="e.g. Run 10 km"></label>
     <div class="field"><span>Target date (optional)</span><div class="daterow"><input name="due" type="date" value="${esc(d.due)}" aria-label="Target date"><button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
@@ -440,9 +449,10 @@ function showSched() {
   const days = [...form.querySelectorAll('[name=days]:checked')].map((i) => Number(i.value));
   el.textContent = week ? `${form.elements.times.value}× a week, on whichever days you like` : days.length ? schedule(days) : 'Pick at least one day';
 }
-form.addEventListener('change', showSched);
-form.addEventListener('submit', () => {
+form.addEventListener('change', () => { showSched(); if ($('#ev-times')) $('#ev-times').hidden = form.elements.allday.checked; });
+form.addEventListener('submit', (e) => {
   const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
+  if (kind === 'event') { e.preventDefault(); createEvent(); return; } // stays open until Google has answered
   if (kind === 'reminders') {
     put('settings', 'settings', { enabled: !!f.get('enabled'), morning: f.get('morning') || '', evening: f.get('evening') || '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   } else if (kind === 'water') {
@@ -482,6 +492,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'move') move(el.dataset.k, id, Number(el.dataset.n));
   else if (a === 'fold') fold(id);
   else if (a === 'water') addWater(Number(el.dataset.n));
+  else if (a === 'toevent') { eventSeed = { title: form.elements.title.value.trim(), date: form.elements.due.value }; openDialog('event'); }
   else if (a === 'booklook') lookupBook();
   else if (a === 'bookpick') { form.elements.title.value = el.dataset.t; if (el.dataset.au) form.elements.author.value = el.dataset.au; form.elements.cover.value = el.dataset.c; $('#book-results').innerHTML = el.dataset.c ? 'Cover added.' : 'This edition has no cover; a plain one is used.'; }
   else if (a === 'ex') toggleEx(el.dataset.h, el.dataset.x);
@@ -559,7 +570,7 @@ async function initSync() {
   });
 }
 const signIn = () => sb?.auth.signInWithOAuth({ provider: 'google', options: {
-  scopes: 'https://www.googleapis.com/auth/calendar.readonly', redirectTo: location.origin + location.pathname } });
+  scopes: 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events', redirectTo: location.origin + location.pathname } });
 async function signOut() { await sb?.auth.signOut(); localStorage.removeItem('tally.gtoken'); localStorage.removeItem('tally.cal'); cal = null; render(); }
 function queueSync() { clearTimeout(timer); timer = setTimeout(sync, 800); }
 async function sync() {
@@ -652,6 +663,28 @@ async function loadCalendar() {
     if (err === 401 || err === 403) { calState = 'expired'; localStorage.removeItem('tally.gtoken'); } else console.warn('calendar failed', err);
   }
   render();
+}
+// Adds one event to the main calendar. Needs the "edit events" permission, which is asked for at sign-in.
+let eventSeed = null;
+async function createEvent() {
+  const f = new FormData(form), st = $('#ev-status'), btn = form.querySelector('.actions .btn:last-child'), tok = localStorage.getItem('tally.gtoken');
+  const again = () => { st.innerHTML = `Google has to give Tally permission to add events. <button type="button" class="btn ghost" data-a="signin">Reconnect Google Calendar</button> On Google's screen, tick the box that lets Tally change events. Then add the event again.`; };
+  if (!tok) return again();
+  const date = f.get('date'), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, body = { summary: f.get('title').trim() };
+  if (f.get('allday')) { body.start = { date }; body.end = { date: addDays(date, 1) }; }
+  else {
+    const s = new Date(`${date}T${f.get('start') || '09:00'}`); let e = f.get('end') ? new Date(`${date}T${f.get('end')}`) : new Date(s.getTime() + 36e5);
+    if (e <= s) e = new Date(e.getTime() + 864e5); // an end before the start means it runs past midnight
+    body.start = { dateTime: s.toISOString(), timeZone: tz }; body.end = { dateTime: e.toISOString(), timeZone: tz };
+  }
+  btn.disabled = true; st.textContent = 'Adding…';
+  try {
+    const r = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.ok) { dlg.close(); loadCalendar(); }
+    else if (r.status === 401 || r.status === 403) again();
+    else st.textContent = `Google did not accept the event (error ${r.status}). Nothing was added.`;
+  } catch { st.textContent = 'No connection. Nothing was added.'; }
+  btn.disabled = false;
 }
 function agendaHtml(t) {
   if (!configured) return `<p class="empty">Your Google Calendar shows up here once sync is set up (see the README).</p>`;

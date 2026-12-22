@@ -94,7 +94,8 @@ main { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; display: grid; g
 .quick button { width: 40px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 20px; flex: none; }
 .quick .datebtn { width: auto; background: none; color: var(--muted); border: 1px dashed var(--line); font-size: 13px; padding: 0 10px; }
 .daterow { display: flex; gap: 8px; } .daterow input { flex: 1; }
-.agenda-head { display: flex; justify-content: space-between; align-items: center; }
+.agenda-head { display: flex; align-items: center; gap: 4px; } .agenda-head span { flex: 1; }
+#ev-times { align-items: flex-start; } #ev-times .field { flex: 1; } #ev-status .btn { margin: 6px 0; }
 .agenda-head button { font: 600 12px var(--sans); color: var(--accent); letter-spacing: 0; text-transform: none; padding: 4px 8px; border-radius: 7px; }
 .agenda-head button:hover { background: var(--soft); }
 .per { grid-column: 1 / -1; }
