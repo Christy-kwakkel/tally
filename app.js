@@ -158,7 +158,7 @@ const litres = (ml) => (ml / 1000).toLocaleString('en-GB', { maximumFractionDigi
 const SHELVES = { reading: 'Reading now', read: 'Read', want: 'Want to read' };
 const books = (st) => { const l = all('book').filter((b) => b.data.status === st), when = (b) => b.data.finished || b.data.added || '';
   return sortMode('book') === 'recent' ? l.sort((a, b) => when(b).localeCompare(when(a)) || byName((x) => x.data.title)(a, b)) : ordered('book', l, (b) => b.data.title); };
-const spine = (s) => COLORS[[...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % COLORS.length];
+const spine = (s) => COLORS[[...s].reduce((n, c) => (Math.imul(n ^ c.charCodeAt(0), 16777619)) >>> 0, 2166136261) % COLORS.length];
 const bookHtml = (b) => `<button class="book" data-a="edit" data-kind="book" data-id="${b.id}" aria-label="${esc(b.data.title)}">
   <span class="stand"><span class="cv" style="--c:${spine(b.data.title)}"><em>${esc(b.data.title)}</em>${/^https:\/\//.test(b.data.cover || '') ? `<img src="${esc(b.data.cover)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span></span>
   <span class="cap"><b>${esc(b.data.title)}</b>${esc(b.data.author)}${b.data.rating ? `<i>${'★'.repeat(b.data.rating)}</i>` : ''}</span></button>`;
@@ -234,8 +234,11 @@ function render() {
   $('#weekday').textContent = fmt(t, { weekday: 'long' });
   $('#date').textContent = fmt(t, { day: 'numeric', month: 'long' });
   document.querySelectorAll('.sortbtn').forEach((b) => { b.textContent = '⇅ ' + SORT_LABEL[sortMode(b.dataset.k)]; b.title = 'Change the order of this list'; });
-  renderToday(t); renderHabits(t); renderTodos(); renderGoals(); renderBooks(t); renderStats(t); renderChrome();
-  if (!document.activeElement?.dataset?.sess) renderTrain(t); // don't redraw under a note that is being typed
+  // Each part is drawn on its own, so one part that fails can never blank the others.
+  const part = (name, fn) => { try { fn(); } catch (err) { console.error(name, err); const el = $(`#${name}-body`); if (el) el.innerHTML = `<p class="empty">This part could not be shown: ${esc(err?.message || err)}</p>`; } };
+  part('today', () => renderToday(t)); part('habits', () => renderHabits(t)); part('todos', renderTodos); part('goals', renderGoals);
+  part('books', () => renderBooks(t)); part('stats', () => renderStats(t)); part('chrome', renderChrome);
+  if (!document.activeElement?.dataset?.sess) part('train', () => renderTrain(t)); // don't redraw under a note that is being typed
 }
 
 function renderTrain(t) {
@@ -496,7 +499,7 @@ form.addEventListener('submit', (e) => {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a, id = el.dataset.id;
-  if (a === 'tab') { delete document.body.dataset.dir; setTab(el.dataset.t); }
+  if (a === 'tab') setTab(el.dataset.t);
   else if (a === 'sort') { const k = el.dataset.k, p = items.prefs?.data || {}; put('prefs', 'prefs', { ...p, sort: { ...p.sort, [k]: SORTS[k][(SORTS[k].indexOf(sortMode(k)) + 1) % SORTS[k].length] } }); }
   else if (a === 'move') move(el.dataset.k, id, Number(el.dataset.n));
   else if (a === 'fold') fold(id);
@@ -530,21 +533,22 @@ document.addEventListener('change', (e) => {
   const g = items[e.target.dataset.goal]; if (g) put('goal', g.id, { ...g.data, percent: Number(e.target.value) });
   const h = e.target.dataset.sess; if (h) { e.target.blur(); put('sess', sessId(h, today()), { ...sess(h, today()), note: e.target.value.trim() }); }
 });
-// Phone: swipe left or right anywhere on the page to go to the next or previous tab.
+// Phone: the sections sit side by side in one row that scrolls sideways and snaps per section, so a swipe
+// follows the finger like turning a page. The tab bar scrolls to a section and follows whichever one is in view.
 const TABS = ['today', 'habits', 'train', 'todos', 'goals', 'books', 'stats'];
-function setTab(t) { document.body.dataset.tab = t; localStorage.setItem('tally.tab', t); scrollTo(0, 0); }
-let swipe = null;
-addEventListener('touchstart', (e) => {
-  swipe = e.touches.length === 1 && !dlg.open && !e.target.closest('input, textarea, select, .heat, .tabs') ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null;
+const pager = $('main'), phone = matchMedia('(max-width: 760px)');
+const pageLeft = (t) => document.getElementById(t).offsetLeft - pager.offsetLeft - 12;
+function setTab(t) { // a tapped tab jumps straight there; swiping is the browser's own sideways scrolling
+  if (!TABS.includes(t)) t = 'today';
+  document.body.dataset.tab = t; localStorage.setItem('tally.tab', t);
+  if (phone.matches) pager.scrollTo({ left: pageLeft(t), behavior: 'instant' });
+}
+pager.addEventListener('scroll', () => {
+  if (!phone.matches) return;
+  const t = TABS.reduce((best, x) => (Math.abs(pageLeft(x) - pager.scrollLeft) < Math.abs(pageLeft(best) - pager.scrollLeft) ? x : best));
+  if (t !== document.body.dataset.tab) { document.body.dataset.tab = t; localStorage.setItem('tally.tab', t); }
 }, { passive: true });
-addEventListener('touchend', (e) => {
-  const s = swipe; swipe = null;
-  if (!s || innerWidth > 760) return;
-  const dx = e.changedTouches[0].clientX - s.x, dy = e.changedTouches[0].clientY - s.y;
-  if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || Date.now() - s.t > 700) return;
-  const next = TABS[TABS.indexOf(document.body.dataset.tab) + (dx < 0 ? 1 : -1)];
-  if (next) { document.body.dataset.dir = dx < 0 ? 'l' : 'r'; setTab(next); }
-}, { passive: true });
+addEventListener('resize', () => setTab(document.body.dataset.tab));
 $('#todo-add').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target), title = f.get('title').trim(); if (!title) return;
@@ -731,6 +735,7 @@ function agendaHtml(t) {
 // ---------- start ----------
 document.body.dataset.tab = localStorage.getItem('tally.tab') || 'today';
 render();
+setTab(document.body.dataset.tab);
 initSync();
 checkVersion();
 // An installed app can stay open in the background for days. Whenever it comes back into view, check whether
