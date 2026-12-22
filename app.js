@@ -708,7 +708,20 @@ function agendaHtml(t) {
 document.body.dataset.tab = localStorage.getItem('tally.tab') || 'today';
 render();
 initSync();
-const refresh = () => { if (document.visibilityState !== 'visible') return; render(); initSync(); sync(); if (!cal || Date.now() - cal.at > 5 * 60e3) loadCalendar(); };
+checkVersion();
+// An installed app can stay open in the background for days. Whenever it comes back into view, check whether
+// a newer version was published and, if so, reload (not while a dialog is open or something is being typed).
+let version = null;
+async function checkVersion() {
+  try {
+    const r = await fetch('app.js', { method: 'HEAD', cache: 'no-store' }), v = r.ok && (r.headers.get('etag') || r.headers.get('last-modified'));
+    if (!v) return;
+    if (version && v !== version && !dlg.open && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')
+      && Date.now() - Number(sessionStorage.getItem('tally.reloaded') || 0) > 5 * 60e3) { sessionStorage.setItem('tally.reloaded', Date.now()); location.reload(); } // at most once per 5 minutes
+    else if (!version) version = v;
+  } catch { /* offline */ }
+}
+const refresh = () => { if (document.visibilityState !== 'visible') return; checkVersion(); render(); initSync(); sync(); if (!cal || Date.now() - cal.at > 5 * 60e3) loadCalendar(); };
 document.addEventListener('visibilitychange', refresh);
 addEventListener('online', refresh);
 setInterval(refresh, 60e3);
