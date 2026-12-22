@@ -370,6 +370,16 @@ function renderStats(t) {
 // ---------- dialogs ----------
 const dlg = $('#dlg'), form = $('#dlg-form');
 let editing = null;
+// Time of day as two lists (hours 00–23, minutes), so it is 24-hour on every device; a phone's own time picker follows the phone's language.
+const two = (n) => String(n).padStart(2, '0');
+function timePick(name, value, label, optional) {
+  const [h, m] = /^\d\d:\d\d$/.test(value || '') ? value.split(':') : ['', '00'];
+  const mins = [...new Set([...Array(12)].map((_, i) => two(i * 5)).concat(m))].sort();
+  return `<div class="field"><span>${label}</span><div class="timepick">
+    <select name="${name}_h" aria-label="${label}, hour">${optional ? `<option value="">Off</option>` : ''}${[...Array(24)].map((_, i) => `<option ${two(i) === h ? 'selected' : ''}>${two(i)}</option>`).join('')}</select><b>:</b>
+    <select name="${name}_m" aria-label="${label}, minutes">${mins.map((x) => `<option ${x === m ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>`;
+}
+const timeOf = (f, name) => (f.get(name + '_h') ? `${f.get(name + '_h')}:${f.get(name + '_m') || '00'}` : '');
 const exRow = (x = {}) => `<div class="exrow" data-x="${esc(x.id || uid())}">
   <input class="xname" placeholder="Exercise" maxlength="80" value="${esc(x.name)}" aria-label="Exercise name"><button type="button" data-a="exdel" aria-label="Remove exercise">✕</button>
   <input class="xsets" placeholder="Sets" maxlength="12" value="${esc(x.sets)}" aria-label="Sets"><input class="xreps" placeholder="Reps" maxlength="20" value="${esc(x.reps)}" aria-label="Reps">
@@ -390,9 +400,8 @@ function openDialog(kind, id) {
     const r = items.settings?.data || {};
     form.innerHTML = `<h3>Reminders</h3>
     <label class="check"><input type="checkbox" name="enabled" ${r.enabled ? 'checked' : ''}> Send me reminders</label>
-    <label class="field"><span>Morning overview</span><input name="morning" type="time" value="${esc(r.morning ?? '08:00')}"></label>
-    <label class="field"><span>Evening check</span><input name="evening" type="time" value="${esc(r.evening ?? '20:30')}"></label>
-    <p class="hint">Morning: today's habits and tasks. Evening: what's still open and which streaks are at risk. Nothing is sent when everything is done. Leave a time empty to skip it.</p>
+    ${timePick('morning', r.morning ?? '08:00', 'Morning overview', true)}${timePick('evening', r.evening ?? '20:30', 'Evening check', true)}
+    <p class="hint">Morning: today's habits and tasks. Evening: what's still open and which streaks are at risk. Nothing is sent when everything is done. Set a time to Off to skip it.</p>
     <div class="field"><span>This device</span><p class="hint" id="push-status">Checking…</p>
       <div class="daterow"><button type="button" class="btn ghost" data-a="pushon">Turn on notifications here</button><button type="button" class="btn ghost" data-a="pushtest">Send a test</button></div></div>
     <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
@@ -426,7 +435,7 @@ function openDialog(kind, id) {
     <label class="field"><span>Title</span><input name="title" required maxlength="200" value="${esc(s.title)}"></label>
     <label class="field"><span>Date</span><input name="date" type="date" required value="${esc(s.date || today())}"></label>
     <label class="check"><input type="checkbox" name="allday"> All day</label>
-    <div class="daterow" id="ev-times"><label class="field"><span>From</span><input name="start" type="time" value="${hh(now.getHours() + 1)}"></label><label class="field"><span>Until</span><input name="end" type="time" value="${hh(now.getHours() + 2)}"></label></div>
+    <div class="daterow" id="ev-times">${timePick('start', hh(now.getHours() + 1), 'From')}${timePick('end', hh(now.getHours() + 2), 'Until')}</div>
     <p class="hint" id="ev-status">Goes into your main Google Calendar.</p>
     <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Add to calendar</button></div>`; }
   if (kind === 'todo') form.innerHTML = `<h3>Edit task</h3>
@@ -454,7 +463,7 @@ form.addEventListener('submit', (e) => {
   const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
   if (kind === 'event') { e.preventDefault(); createEvent(); return; } // stays open until Google has answered
   if (kind === 'reminders') {
-    put('settings', 'settings', { enabled: !!f.get('enabled'), morning: f.get('morning') || '', evening: f.get('evening') || '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    put('settings', 'settings', { enabled: !!f.get('enabled'), morning: timeOf(f, 'morning'), evening: timeOf(f, 'evening'), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   } else if (kind === 'water') {
     const num = (k, lo, hi, def) => Math.min(hi, Math.max(lo, Math.round(Number(f.get(k))) || def)), p = items.prefs?.data || {};
     items.prefs = { id: 'prefs', kind: 'prefs', deleted: false, dirty: true, updated_at: new Date().toISOString(), data: { ...p, water: { goal: num('goal', 250, 10000, 2000), glass: num('glass', 50, 2000, 250) } } };
@@ -492,6 +501,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'move') move(el.dataset.k, id, Number(el.dataset.n));
   else if (a === 'fold') fold(id);
   else if (a === 'water') addWater(Number(el.dataset.n));
+  else if (a === 'evdel') deleteEvent(el.dataset.cal, id);
   else if (a === 'toevent') { eventSeed = { title: form.elements.title.value.trim(), date: form.elements.due.value }; openDialog('event'); }
   else if (a === 'booklook') lookupBook();
   else if (a === 'bookpick') { form.elements.title.value = el.dataset.t; if (el.dataset.au) form.elements.author.value = el.dataset.au; form.elements.cover.value = el.dataset.c; $('#book-results').innerHTML = el.dataset.c ? 'Cover added.' : 'This edition has no cover; a plain one is used.'; }
@@ -655,7 +665,8 @@ async function loadCalendar() {
       const q = new URLSearchParams({ timeMin: t0.toISOString(), timeMax: t1.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '100' });
       const r = await get(`${api}calendars/${encodeURIComponent(c.id)}/events?${q}`);
       return r.items.filter((e) => e.status !== 'cancelled' && e.start).map((e) => ({ title: e.summary || '(busy)', allDay: !!e.start.date,
-        start: e.start.date || e.start.dateTime, end: e.end?.date || e.end?.dateTime || '', color: c.backgroundColor || '', link: e.htmlLink || '' }));
+        start: e.start.date || e.start.dateTime, end: e.end?.date || e.end?.dateTime || '', color: c.backgroundColor || '', link: e.htmlLink || '',
+        id: e.id, cal: c.id, mine: c.accessRole === 'owner' || c.accessRole === 'writer' }));
     }));
     cal = { at: Date.now(), events: lists.flat() }; calState = '';
     localStorage.setItem('tally.cal', JSON.stringify(cal));
@@ -673,7 +684,7 @@ async function createEvent() {
   const date = f.get('date'), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, body = { summary: f.get('title').trim() };
   if (f.get('allday')) { body.start = { date }; body.end = { date: addDays(date, 1) }; }
   else {
-    const s = new Date(`${date}T${f.get('start') || '09:00'}`); let e = f.get('end') ? new Date(`${date}T${f.get('end')}`) : new Date(s.getTime() + 36e5);
+    const s = new Date(`${date}T${timeOf(f, 'start') || '09:00'}`); let e = timeOf(f, 'end') ? new Date(`${date}T${timeOf(f, 'end')}`) : new Date(s.getTime() + 36e5);
     if (e <= s) e = new Date(e.getTime() + 864e5); // an end before the start means it runs past midnight
     body.start = { dateTime: s.toISOString(), timeZone: tz }; body.end = { dateTime: e.toISOString(), timeZone: tz };
   }
@@ -686,6 +697,18 @@ async function createEvent() {
   } catch { st.textContent = 'No connection. Nothing was added.'; }
   btn.disabled = false;
 }
+async function deleteEvent(calId, id) {
+  const ev = cal?.events.find((e) => e.id === id && e.cal === calId), tok = localStorage.getItem('tally.gtoken'); if (!ev) return;
+  if (!confirm(`Delete "${ev.title}" from your Google Calendar?${/_\d{8}/.test(id) ? '\n\nIt repeats: only this one occurrence is deleted.' : ''}`)) return;
+  const again = () => { if (confirm('Google has to give Tally permission to change your calendar. Reconnect now? On Google\'s screen, tick the box that lets Tally change events.')) signIn(); };
+  if (!tok) return again();
+  try {
+    const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + tok } });
+    if (r.ok || r.status === 410) { cal.events = cal.events.filter((e) => e !== ev); localStorage.setItem('tally.cal', JSON.stringify(cal)); render(); }
+    else if (r.status === 401 || r.status === 403) again();
+    else alert(`Google did not delete the event (error ${r.status}). Nothing was changed.`);
+  } catch { alert('No connection. Nothing was deleted.'); }
+}
 function agendaHtml(t) {
   if (!configured) return `<p class="empty">Your Google Calendar shows up here once sync is set up (see the README).</p>`;
   const reconnect = `<p class="empty">${cal ? 'Showing the last loaded agenda. ' : ''}<button class="btn ghost" data-a="signin">${user ? 'Reconnect Google Calendar' : 'Sign in with Google'}</button></p>`;
@@ -697,9 +720,10 @@ function agendaHtml(t) {
       : iso(new Date(e.start)) === d || (i === 0 && iso(new Date(e.start)) < d && e.end && new Date(e.end) > parse(d)))
       .sort((a, b) => (b.allDay - a.allDay) || a.start.localeCompare(b.start));
     out += `<div class="day"><div class="day-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</div>` +
-      (evs.length ? evs.map((e) => `<a class="ev" ${/^https:\/\//.test(e.link) ? `href="${esc(e.link)}" target="_blank" rel="noopener"` : ''}>
-        <time>${e.allDay ? 'all day' : new Date(e.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
-        <span style="--c:${esc(e.color)}">${esc(e.title)}</span></a>`).join('') : `<p class="empty">Nothing scheduled.</p>`) + '</div>';
+      (evs.length ? evs.map((e) => `<div class="ev">
+        <time>${e.allDay ? 'all day' : new Date(e.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time>
+        <a ${/^https:\/\//.test(e.link) ? `href="${esc(e.link)}" target="_blank" rel="noopener"` : ''}><span style="--c:${esc(e.color)}">${esc(e.title)}</span></a>
+        ${e.id && e.mine ? `<button class="evx" data-a="evdel" data-id="${esc(e.id)}" data-cal="${esc(e.cal)}" aria-label="Delete ${esc(e.title)} from Google Calendar">✕</button>` : ''}</div>`).join('') : `<p class="empty">Nothing scheduled.</p>`) + '</div>';
   }
   return `<div class="agenda">${out}</div>` + (calState === 'expired' || !localStorage.getItem('tally.gtoken') ? reconnect : '');
 }
