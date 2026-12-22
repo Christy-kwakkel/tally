@@ -5,4 +5,6 @@
 window.TALLY_CONFIG = {
   supabaseUrl: 'https://dkegglnwypsgecyqlqpn.supabase.co',
   supabaseAnonKey: 'sb_publishable_tG4JriYgC0nmBPvnxtazgw_4kGh3URR',
+  // Name of the Supabase Edge Function that sends reminders (see remind-function.ts).
+  remindFunction: 'smooth-endpoiremindnt',
 };

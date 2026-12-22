@@ -269,6 +269,18 @@ function openDialog(kind, id) {
   editing = { kind, id };
   const actions = `<div class="actions">${it ? `<button type="button" class="btn danger" data-a="delete">Delete</button>` : ''}<span class="sp"></span>
     <button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
+  if (kind === 'reminders') {
+    const r = items.settings?.data || {};
+    form.innerHTML = `<h3>Reminders</h3>
+    <label class="check"><input type="checkbox" name="enabled" ${r.enabled ? 'checked' : ''}> Send me reminders</label>
+    <label class="field"><span>Morning overview</span><input name="morning" type="time" value="${esc(r.morning ?? '08:00')}"></label>
+    <label class="field"><span>Evening check</span><input name="evening" type="time" value="${esc(r.evening ?? '20:30')}"></label>
+    <p class="hint">Morning: today's habits and tasks. Evening: what's still open and which streaks are at risk. Nothing is sent when everything is done. Leave a time empty to skip it.</p>
+    <div class="field"><span>This device</span><p class="hint" id="push-status">Checking…</p>
+      <div class="daterow"><button type="button" class="btn ghost" data-a="pushon">Turn on notifications here</button><button type="button" class="btn ghost" data-a="pushtest">Send a test</button></div></div>
+    <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn">Save</button></div>`;
+    pushStatus();
+  }
   if (kind === 'habit') form.innerHTML = `<h3>${it ? 'Edit habit' : 'New habit'}</h3>
     <label class="field"><span>Name</span><input name="name" required maxlength="60" value="${esc(d.name)}" placeholder="e.g. Read 20 minutes"></label>
     <div class="field"><span>How often</span><div class="picks seg"><label><input type="radio" name="mode" value="days" ${d.mode === 'week' ? '' : 'checked'}><span>On set days</span></label>
@@ -298,7 +310,9 @@ function showSched() {
 form.addEventListener('change', showSched);
 form.addEventListener('submit', () => {
   const f = new FormData(form), { kind, id } = editing, old = id ? items[id].data : {};
-  if (kind === 'habit') {
+  if (kind === 'reminders') {
+    put('settings', 'settings', { enabled: !!f.get('enabled'), morning: f.get('morning') || '', evening: f.get('evening') || '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  } else if (kind === 'habit') {
     const days = f.getAll('days').map(Number);
     put('habit', id || 'habit:' + uid(), { name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0],
       mode: f.get('mode') === 'week' ? 'week' : 'days', times: Number(f.get('times')) || 3, created: old.created || today() });
@@ -326,6 +340,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'agenda') { localStorage.setItem('tally.week', weekOpen() ? '0' : '1'); render(); }
   else if (a === 'duetoggle') { const i = $('#todo-add').elements.due; i.hidden = !i.hidden; if (i.hidden) i.value = ''; else i.focus(); el.textContent = i.hidden ? '+ date' : 'no date'; }
   else if (a === 'cleardate') form.elements.due.value = '';
+  else if (a === 'pushon') enablePush();
+  else if (a === 'pushtest') testPush();
   else if (a === 'signin') signIn();
   else if (a === 'signout') signOut();
   else if (a === 'sync') sync();
@@ -348,7 +364,8 @@ function renderChrome() {
     : status === 'syncing' ? `<span class="chip busy">Syncing…</span>`
     : status === 'error' ? `<button class="chip err" data-a="sync">Sync failed, retry</button>`
     : `<span class="chip ok">Synced</span>`;
-  if ($('#sync').innerHTML !== s) $('#sync').innerHTML = s;
+  const bell = user && cfg.remindFunction ? `<button class="bell ${items.settings?.data.enabled ? 'on' : ''}" data-a="edit" data-kind="reminders" aria-label="Reminders">🔔</button>` : '';
+  if ($('#sync').innerHTML !== bell + s) $('#sync').innerHTML = bell + s;
   $('#foot').innerHTML = user ? `Signed in as ${esc(user.email)} · <button data-a="signout">Sign out</button>`
     : configured ? '' : `Saved in this browser only. Follow the README to turn on sync and the calendar.`;
 }
@@ -397,6 +414,43 @@ async function sync() {
   } catch (err) { console.warn('sync failed', err); status = navigator.onLine ? 'error' : 'ready'; }
   busy = false; renderChrome();
   if (status === 'ready' && Object.values(items).some((i) => i.dirty) && navigator.onLine) queueSync();
+}
+
+// ---------- reminders (web push) ----------
+// The server sends reminders; each phone or laptop that should show them registers itself here.
+const remindUrl = () => `${cfg.supabaseUrl}/functions/v1/${cfg.remindFunction}`;
+const say = (t) => { const el = $('#push-status'); if (el) el.textContent = t; };
+const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('The app is not fully installed in this browser yet. Close it, open it again and retry.')), 6000))]);
+async function pushStatus() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return say('This browser cannot show notifications.');
+    if (Notification.permission === 'denied') return say('Notifications are blocked for Tally. Allow them in this device\'s settings for the app.');
+    const sub = await (await swReady()).pushManager.getSubscription();
+    say(sub && items['push:' + sub.toJSON().keys.auth] && !items['push:' + sub.toJSON().keys.auth].deleted ? 'Notifications are on for this device.' : 'Notifications are not on for this device yet.');
+  } catch (err) { say(err.message); }
+}
+async function enablePush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) throw new Error('This browser cannot show notifications.');
+    say('Asking for permission…');
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications were not allowed. Allow them in this device\'s settings for the app.');
+    const reg = await swReady();
+    const { publicKey } = await fetch(remindUrl()).then((r) => r.json());
+    const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+    const j = sub.toJSON();
+    put('push', 'push:' + j.keys.auth, { sub: j, device: /Android|iPhone|iPad/.test(navigator.userAgent) ? 'phone' : 'computer', at: today() });
+    say('Notifications are on for this device.');
+  } catch (err) { say(err.message || String(err)); }
+}
+async function testPush() {
+  try {
+    say('Sending…');
+    await sync();
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(remindUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.session.access_token }, body: '{"test":true}' }).then((x) => x.json());
+    say(r.error ? 'Test failed: ' + r.error : r.sent ? `Test sent to ${r.sent} device${r.sent > 1 ? 's' : ''}. It should appear within a few seconds.` : 'No device has notifications turned on yet.');
+  } catch (err) { say('Test failed: ' + (err.message || err)); }
 }
 
 // ---------- Google Calendar (read-only agenda) ----------

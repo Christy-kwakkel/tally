@@ -4,6 +4,16 @@ const CACHE = 'tally-v1';
 const HOSTS = [self.location.host, 'esm.sh', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+// Reminders sent by the server arrive here, also when the app is closed.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch { /* no payload */ }
+  e.waitUntil(self.registration.showNotification(d.title || 'Tally', { body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png', tag: d.tag || 'tally' }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => (cs[0] ? cs[0].focus() : self.clients.openWindow('./'))));
+});
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || !HOSTS.includes(url.host)) return;
