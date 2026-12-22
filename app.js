@@ -30,8 +30,8 @@ function put(kind, id, data, deleted = false) {
 
 // ---------- habits ----------
 // Lists are A–Z by default; "My order" uses a number kept on each item, changed with the arrows.
-const SORTS = { habit: ['az', 'own'], todo: ['az', 'due', 'own'], goal: ['az', 'own'], book: ['az', 'recent'] };
-const SORT_LABEL = { az: 'A–Z', own: 'My order', due: 'By date', recent: 'Newest first' };
+const SORTS = { habit: ['az', 'own'], todo: ['az', 'due', 'own'], goal: ['az', 'own'], book: ['az', 'author', 'rating', 'recent'] };
+const SORT_LABEL = { az: 'A–Z', own: 'My order', due: 'By date', recent: 'Newest first', author: 'By author', rating: 'By rating' };
 const sortMode = (k) => { const m = items.prefs?.data.sort?.[k]; return SORTS[k].includes(m) ? m : 'az'; };
 const byName = (f) => (a, b) => f(a).localeCompare(f(b), undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id);
 const ordered = (k, list, f) => list.sort(sortMode(k) === 'own' ? (a, b) => (a.data.order ?? 1e9) - (b.data.order ?? 1e9) || byName(f)(a, b) : byName(f));
@@ -157,11 +157,21 @@ const litres = (ml) => (ml / 1000).toLocaleString('en-GB', { maximumFractionDigi
 // ---------- books ----------
 const SHELVES = { reading: 'Reading now', read: 'Read', want: 'Want to read' };
 const books = (st) => { const l = all('book').filter((b) => b.data.status === st), when = (b) => b.data.finished || b.data.added || '';
-  return sortMode('book') === 'recent' ? l.sort((a, b) => when(b).localeCompare(when(a)) || byName((x) => x.data.title)(a, b)) : ordered('book', l, (b) => b.data.title); };
+  const title = byName((x) => x.data.title), m = sortMode('book');
+  if (m === 'author') return l.sort((a, b) => !a.data.author - !b.data.author || (a.data.author || '').localeCompare(b.data.author || '', undefined, { sensitivity: 'base' }) || title(a, b)); // books without an author come last
+  if (m === 'rating') return l.sort((a, b) => (b.data.rating || 0) - (a.data.rating || 0) || title(a, b));
+  return m === 'recent' ? l.sort((a, b) => when(b).localeCompare(when(a)) || byName((x) => x.data.title)(a, b)) : ordered('book', l, (b) => b.data.title); };
+// Every author gets a colour of their own (as far as the palette goes); a book without an author gets one from its title.
+const authorKey = (b) => (b.data.author || '').trim().toLowerCase();
+function bookColor(b) {
+  const k = authorKey(b); if (!k) return spine(b.data.title);
+  const list = [...new Set(all('book').map(authorKey).filter(Boolean))].sort();
+  return COLORS[(list.indexOf(k) * 5) % COLORS.length];
+}
 const spine = (s) => COLORS[[...s].reduce((n, c) => (Math.imul(n ^ c.charCodeAt(0), 16777619)) >>> 0, 2166136261) % COLORS.length];
-const bookHtml = (b) => `<button class="book" data-a="edit" data-kind="book" data-id="${b.id}" aria-label="${esc(b.data.title)}">
-  <span class="stand"><span class="cv" style="--c:${spine(b.data.title)}"><em>${esc(b.data.title)}</em>${/^https:\/\//.test(b.data.cover || '') ? `<img src="${esc(b.data.cover)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span></span>
-  <span class="cap"><b>${esc(b.data.title)}</b>${esc(b.data.author)}${b.data.rating ? `<i>${'★'.repeat(b.data.rating)}</i>` : ''}</span></button>`;
+const bookHtml = (b) => `<button class="book" data-a="edit" data-kind="book" data-id="${b.id}" aria-label="${esc(b.data.title)}" style="--c:${bookColor(b)}">
+  <span class="stand"><span class="cv"><em>${esc(b.data.title)}</em>${/^https:\/\//.test(b.data.cover || '') ? `<img src="${esc(b.data.cover)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span></span>
+  <span class="cap"><b>${esc(b.data.title)}</b>${b.data.author ? `<u>${esc(b.data.author)}</u>` : ''}${b.data.rating ? `<i>${'★'.repeat(b.data.rating)}</i>` : ''}</span></button>`;
 async function lookupBook() {
   const box = $('#book-results'), q = [form.elements.title.value, form.elements.author.value].join(' ').trim();
   if (!q) { box.textContent = 'Type a title first.'; return; }
