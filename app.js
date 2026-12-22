@@ -206,7 +206,37 @@ async function fillSynopsis(id) {
   put('book', id, { ...cur.data, synopsis: s, synTried: true }); // synTried: don't look the same book up again on every start
   if (dlg.open && editing?.id === id && form.elements.synopsis && !form.elements.synopsis.value) form.elements.synopsis.value = s;
 }
-async function fillAllSynopses() { for (const b of all('book')) if (!b.data.synopsis && !b.data.synTried) await fillSynopsis(b.id); }
+async function fillCover(id) {
+  const b = items[id]; if (!b || b.deleted || b.data.cover || b.data.coverTried || !navigator.onLine) return;
+  let cover = '';
+  try {
+    const r = await fetch('https://openlibrary.org/search.json?limit=5&fields=cover_i&title=' + encodeURIComponent(b.data.title) + (b.data.author ? '&author=' + encodeURIComponent(b.data.author) : '')).then((x) => x.json());
+    const c = (r.docs || []).find((d) => d.cover_i); if (c) cover = `https://covers.openlibrary.org/b/id/${Number(c.cover_i)}-M.jpg`;
+  } catch { return; } // no connection: try again next time
+  const cur = items[id]; if (!cur || cur.deleted || cur.data.cover) return;
+  put('book', id, { ...cur.data, cover, coverTried: true });
+}
+// Covers and synopses are fetched one book at a time, calmly, so a long list doesn't flood the two services.
+let filling = false;
+async function fillAllSynopses() {
+  if (filling) return; filling = true;
+  try { for (const b of all('book')) { const d = b.data, todo = (!d.cover && !d.coverTried) || (!d.synopsis && !d.synTried); if (!todo) continue;
+    await fillCover(b.id); if (!d.synopsis && !d.synTried) await fillSynopsis(b.id); await new Promise((r) => setTimeout(r, 400)); } } finally { filling = false; }
+}
+// A pasted list: one book per line, "Title; Author". Books that are already on the shelf are left out.
+let bulkRows = [];
+function readBookList() {
+  const have = new Set(all('book').map((b) => b.data.title.trim().toLowerCase())), seen = new Set();
+  bulkRows = form.elements.list.value.split('\n').map((l) => { const [t, ...a] = l.split(';'); return { title: (t || '').trim().slice(0, 160), author: a.join(';').trim().slice(0, 120) }; }).filter((r) => r.title)
+    .map((r) => { const k = r.title.toLowerCase(), dup = have.has(k) || seen.has(k); seen.add(k); return { ...r, dup }; });
+  const shelf = (n, v) => `<select name="${n}" aria-label="Shelf">${Object.entries(SHELVES).map(([k, s]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${s}</option>`).join('')}</select>`;
+  const n = bulkRows.filter((r) => !r.dup).length;
+  $('#bulk-rows').innerHTML = !bulkRows.length ? '<p class="hint">No books found in the list.</p>' : `<p class="hint">${n} to add${bulkRows.length - n ? `, ${bulkRows.length - n} already on your shelf` : ''}. Choose the shelf and rating for each.</p>
+    <div class="bulkall"><span>All books:</span>${shelf('all', 'want').replace('<select', '<select data-bulk="all"')}</div>` + bulkRows.map((r, i) => `<div class="bulkrow ${r.dup ? 'dup' : ''}"><span><b>${esc(r.title)}</b><small>${esc(r.author)}</small></span>${r.dup ? '<em>already there</em>' : shelf('st' + i, 'want') +
+      `<select name="rt${i}" aria-label="Rating"><option value="0">–</option>${[1, 2, 3, 4, 5].map((x) => `<option value="${x}">${x} ★</option>`).join('')}</select>`}</div>`).join('');
+  $('#bulk-save').disabled = !n; $('#bulk-save').textContent = n ? `Add ${n} books` : 'Add';
+}
+document.addEventListener('change', (e) => { if (e.target.dataset?.bulk === 'all') form.querySelectorAll('select[name^=st]').forEach((s) => { s.value = e.target.value; }); });
 function renderBooks(t) {
   const n = all('book').length, year = t.slice(0, 4), thisYear = all('book').filter((b) => b.data.status === 'read' && (b.data.finished || '').startsWith(year)).length;
   if (!n) { $('#books-body').innerHTML = `<p class="empty">Your shelf is empty. Add a book you are reading, have read or want to read.</p>`; return; }
@@ -477,7 +507,12 @@ function openDialog(kind, id) {
     <label class="field"><span>Drunk today (ml)</span><input name="ml" type="number" min="0" max="20000" step="50" value="${waterOn(today())}"></label>
     <label class="field"><span>Daily goal (ml)</span><input name="goal" type="number" min="250" max="10000" step="50" value="${waterPrefs().goal}"></label>
     <label class="field"><span>Size of your glass or bottle (ml)</span><input name="glass" type="number" min="50" max="2000" step="10" value="${waterPrefs().glass}"></label>${plain}`;
-  if (kind === 'book') form.innerHTML = `<h3>${it ? 'Edit book' : 'New book'}</h3>
+  if (kind === 'books') { bulkRows = []; form.innerHTML = `<h3>Add a list of books</h3>
+    <label class="field"><span>One book per line: Title; Author</span><textarea name="list" placeholder="Dune; Frank Herbert">${esc(id || '')}</textarea></label>
+    <button type="button" class="btn ghost" data-a="bulkread">Read the list</button><div id="bulk-rows"></div>
+    <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-a="close">Cancel</button><button class="btn" id="bulk-save" disabled>Add</button></div>`;
+    editing = { kind, id: null }; if (id) readBookList(); }
+  if (kind === 'book') form.innerHTML = `<h3>${it ? 'Edit book' : 'New book'}</h3>${it ? '' : '<p class="hint"><button type="button" class="link" data-a="edit" data-kind="books">Add a whole list at once instead</button></p>'}
     <label class="field"><span>Title</span><input name="title" required maxlength="160" value="${esc(d.title)}"></label>
     <label class="field"><span>Author (optional)</span><input name="author" maxlength="120" value="${esc(d.author)}"></label>
     <div class="field"><button type="button" class="btn ghost" data-a="booklook">Find the cover</button><div id="book-results"></div></div>
@@ -506,7 +541,7 @@ function openDialog(kind, id) {
     <div class="field"><span>Target date (optional)</span><div class="daterow">${datePick('due', d.due, true)}<button type="button" class="btn ghost" data-a="cleardate">No date</button></div></div>
     <label class="field"><span>Milestones, one per line (optional)</span><textarea name="ms" placeholder="Leave empty to set progress with a slider">${esc((d.milestones || []).map((m) => m.text).join('\n'))}</textarea></label>${actions}`;
   showSched();
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
 }
 function showSched() {
   const el = $('#sched'); if (!el) return;
@@ -525,6 +560,10 @@ form.addEventListener('submit', (e) => {
     const num = (k, lo, hi, def) => Math.min(hi, Math.max(lo, Math.round(Number(f.get(k))) || def)), p = items.prefs?.data || {};
     items.prefs = { id: 'prefs', kind: 'prefs', deleted: false, dirty: true, updated_at: new Date().toISOString(), data: { ...p, water: { goal: num('goal', 250, 10000, 2000), glass: num('glass', 50, 2000, 250) } } };
     put('water', 'water:' + today(), { date: today(), ml: Math.min(20000, Math.max(0, Math.round(Number(f.get('ml'))) || 0)) });
+  } else if (kind === 'books') {
+    bulkRows.forEach((r, i) => { if (r.dup || !f.get('st' + i)) return; const status = SHELVES[f.get('st' + i)] ? f.get('st' + i) : 'want';
+      put('book', 'book:' + uid(), { title: r.title, author: r.author, status, finished: '', rating: Number(f.get('rt' + i)) || 0, synopsis: '', notes: '', cover: '', added: today() }); });
+    fillAllSynopses();
   } else if (kind === 'book') {
     const status = SHELVES[f.get('status')] ? f.get('status') : 'reading', cover = f.get('cover').trim();
     const bid = id || 'book:' + uid();
@@ -564,6 +603,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'evdel') deleteEvent(el.dataset.cal, id);
   else if (a === 'toevent') { eventSeed = { title: form.elements.title.value.trim(), date: form.elements.due.value }; openDialog('event'); }
   else if (a === 'booklook') lookupBook();
+  else if (a === 'bulkread') readBookList();
   else if (a === 'booksyn') { const st = $('#syn-status'), ti = form.elements.title.value.trim(); if (!ti) { st.textContent = 'Type a title first.'; return; } st.textContent = 'Searching…';
     findSynopsis(ti, form.elements.author.value.trim()).then((s) => { if (!$('#syn-status')) return; if (s) form.elements.synopsis.value = s; $('#syn-status').textContent = s ? 'Found.' : 'No synopsis found for this title.'; }); }
   else if (a === 'bookpick') { form.elements.title.value = el.dataset.t; if (el.dataset.au) form.elements.author.value = el.dataset.au; form.elements.cover.value = el.dataset.c; $('#book-results').innerHTML = el.dataset.c ? 'Cover added.' : 'This edition has no cover; a plain one is used.'; }
@@ -816,6 +856,8 @@ $('#quick-due').innerHTML = datePick('due', '', true);
 render();
 setTab(document.body.dataset.tab);
 fillAllSynopses();
+// A link ending in #books=<list> opens the list screen with that list filled in (nothing is added until you press Add).
+if (location.hash.startsWith('#books=')) { let l = ''; try { l = decodeURIComponent(location.hash.slice(7)); } catch { /* broken link */ } history.replaceState(null, '', location.pathname); if (l) { setTab('books'); openDialog('books', l); } }
 initSync();
 checkVersion();
 // An installed app can stay open in the background for days. Whenever it comes back into view, check whether
