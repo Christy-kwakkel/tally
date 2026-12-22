@@ -173,6 +173,30 @@ async function lookupBook() {
       : 'Nothing found. You can still save the book without a cover.';
   } catch { box.textContent = 'Could not search right now. You can still save the book without a cover.'; }
 }
+// The synopsis is looked up in English: Google Books first (best coverage), Open Library as a second try.
+async function findSynopsis(title, author) {
+  const text = (h) => (new DOMParser().parseFromString(String(h || ''), 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 3000);
+  try {
+    const q = `intitle:${title}` + (author ? ` inauthor:${author.split(',')[0]}` : '');
+    const r = await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=8&langRestrict=en&printType=books&fields=items(volumeInfo(description,language))&q=' + encodeURIComponent(q)).then((x) => (x.ok ? x.json() : {}));
+    const v = (r.items || []).map((i) => i.volumeInfo || {}).find((i) => (i.description || '').length > 80 && (!i.language || i.language === 'en'));
+    if (v) return text(v.description);
+  } catch { /* try the next source */ }
+  try {
+    const r = await fetch('https://openlibrary.org/search.json?limit=1&fields=key&q=' + encodeURIComponent(`${title} ${author}`.trim())).then((x) => x.json());
+    const key = r.docs?.[0]?.key;
+    if (/^\/works\/\w+$/.test(key || '')) { const w = await fetch(`https://openlibrary.org${key}.json`).then((x) => x.json()); return text(typeof w.description === 'string' ? w.description : w.description?.value); }
+  } catch { /* nothing found */ }
+  return '';
+}
+async function fillSynopsis(id) {
+  const b = items[id]; if (!b || b.deleted || b.data.synopsis || !navigator.onLine) return;
+  const s = await findSynopsis(b.data.title, b.data.author || ''), cur = items[id];
+  if (!cur || cur.deleted || cur.data.synopsis) return;
+  put('book', id, { ...cur.data, synopsis: s, synTried: true }); // synTried: don't look the same book up again on every start
+  if (dlg.open && editing?.id === id && form.elements.synopsis && !form.elements.synopsis.value) form.elements.synopsis.value = s;
+}
+async function fillAllSynopses() { for (const b of all('book')) if (!b.data.synopsis && !b.data.synTried) await fillSynopsis(b.id); }
 function renderBooks(t) {
   const n = all('book').length, year = t.slice(0, 4), thisYear = all('book').filter((b) => b.data.status === 'read' && (b.data.finished || '').startsWith(year)).length;
   if (!n) { $('#books-body').innerHTML = `<p class="empty">Your shelf is empty. Add a book you are reading, have read or want to read.</p>`; return; }
@@ -239,6 +263,7 @@ function render() {
   part('today', () => renderToday(t)); part('habits', () => renderHabits(t)); part('todos', renderTodos); part('goals', renderGoals);
   part('books', () => renderBooks(t)); part('stats', () => renderStats(t)); part('chrome', renderChrome);
   if (!document.activeElement?.dataset?.sess) part('train', () => renderTrain(t)); // don't redraw under a note that is being typed
+  part('copies', syncCopies);
 }
 
 function renderTrain(t) {
@@ -431,6 +456,8 @@ function openDialog(kind, id) {
     <label class="field"><span>Shelf</span><select name="status">${Object.entries(SHELVES).map(([k, v]) => `<option value="${k}" ${(d.status || 'reading') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label class="field"><span>Finished on (for books you have read)</span><input name="finished" type="date" value="${esc(d.finished)}"></label>
     <label class="field"><span>Rating</span><select name="rating"><option value="0">No rating</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${d.rating === n ? 'selected' : ''}>${'★'.repeat(n)}</option>`).join('')}</select></label>
+    <div class="field"><span>Synopsis</span><textarea name="synopsis" maxlength="3000" placeholder="Looked up automatically when you save. You can also type or change it.">${esc(d.synopsis)}</textarea>
+      <button type="button" class="btn ghost" data-a="booksyn">Look up the synopsis</button> <span id="syn-status" class="hint"></span></div>
     <label class="field"><span>Notes (optional)</span><textarea name="notes" maxlength="4000">${esc(d.notes)}</textarea></label>
     <label class="field"><span>Cover image link (filled in by Find the cover)</span><input name="cover" type="url" maxlength="400" value="${esc(d.cover)}" placeholder="https://…"></label>${actions}`;
   if (kind === 'event') { const now = new Date(), hh = (n) => String(n % 24).padStart(2, '0') + ':00', s = eventSeed || {}; eventSeed = null;
@@ -473,8 +500,10 @@ form.addEventListener('submit', (e) => {
     put('water', 'water:' + today(), { date: today(), ml: Math.min(20000, Math.max(0, Math.round(Number(f.get('ml'))) || 0)) });
   } else if (kind === 'book') {
     const status = SHELVES[f.get('status')] ? f.get('status') : 'reading', cover = f.get('cover').trim();
-    put('book', id || 'book:' + uid(), { ...old, title: f.get('title').trim(), author: f.get('author').trim(), status, finished: status === 'read' ? f.get('finished') || old.finished || today() : '',
-      rating: Number(f.get('rating')) || 0, notes: f.get('notes').trim(), cover: /^https:\/\//.test(cover) ? cover : '', added: old.added || today() });
+    const bid = id || 'book:' + uid();
+    put('book', bid, { ...old, title: f.get('title').trim(), author: f.get('author').trim(), status, finished: status === 'read' ? f.get('finished') || old.finished || today() : '',
+      rating: Number(f.get('rating')) || 0, synopsis: f.get('synopsis').trim(), notes: f.get('notes').trim(), cover: /^https:\/\//.test(cover) ? cover : '', added: old.added || today() });
+    fillSynopsis(bid);
   } else if (kind === 'habit') {
     const days = f.getAll('days').map(Number);
     put('habit', id || 'habit:' + uid(), { ...old, name: f.get('name').trim(), days: days.length ? days : [0, 1, 2, 3, 4, 5, 6], color: f.get('color') || COLORS[0],
@@ -507,6 +536,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'evdel') deleteEvent(el.dataset.cal, id);
   else if (a === 'toevent') { eventSeed = { title: form.elements.title.value.trim(), date: form.elements.due.value }; openDialog('event'); }
   else if (a === 'booklook') lookupBook();
+  else if (a === 'booksyn') { const st = $('#syn-status'), ti = form.elements.title.value.trim(); if (!ti) { st.textContent = 'Type a title first.'; return; } st.textContent = 'Searching…';
+    findSynopsis(ti, form.elements.author.value.trim()).then((s) => { if (!$('#syn-status')) return; if (s) form.elements.synopsis.value = s; $('#syn-status').textContent = s ? 'Found.' : 'No synopsis found for this title.'; }); }
   else if (a === 'bookpick') { form.elements.title.value = el.dataset.t; if (el.dataset.au) form.elements.author.value = el.dataset.au; form.elements.cover.value = el.dataset.c; $('#book-results').innerHTML = el.dataset.c ? 'Cover added.' : 'This edition has no cover; a plain one is used.'; }
   else if (a === 'ex') toggleEx(el.dataset.h, el.dataset.x);
   else if (a === 'exadd') { $('#ex-list').insertAdjacentHTML('beforeend', exRow()); $('#ex-list').lastElementChild.querySelector('.xname').focus(); }
@@ -537,17 +568,36 @@ document.addEventListener('change', (e) => {
 // follows the finger like turning a page. The tab bar scrolls to a section and follows whichever one is in view.
 const TABS = ['today', 'habits', 'train', 'todos', 'goals', 'books', 'stats'];
 const pager = $('main'), phone = matchMedia('(max-width: 760px)');
+// To go round in a circle there is a copy of the last section before the first one and a copy of the first after
+// the last. Swiping onto a copy shows the same content; once the swipe has come to rest the row jumps, unseen, to the real one.
+const COPIES = { 'copy-stats': 'stats', 'copy-today': 'today' };
+pager.insertAdjacentHTML('afterbegin', '<section class="panel copy" id="copy-stats" inert aria-hidden="true"></section>');
+pager.insertAdjacentHTML('beforeend', '<section class="panel copy" id="copy-today" inert aria-hidden="true"></section>');
+const PAGES = ['copy-stats', ...TABS, 'copy-today'];
+function syncCopies() {
+  if (!phone.matches) return;
+  for (const [c, t] of Object.entries(COPIES)) { const el = document.getElementById(c); el.innerHTML = document.getElementById(t).innerHTML; el.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id')); }
+}
 const pageLeft = (t) => document.getElementById(t).offsetLeft - pager.offsetLeft - 12;
+const nearest = () => PAGES.reduce((best, x) => (Math.abs(pageLeft(x) - pager.scrollLeft) < Math.abs(pageLeft(best) - pager.scrollLeft) ? x : best));
 function setTab(t) { // a tapped tab jumps straight there; swiping is the browser's own sideways scrolling
   if (!TABS.includes(t)) t = 'today';
   document.body.dataset.tab = t; localStorage.setItem('tally.tab', t);
   if (phone.matches) pager.scrollTo({ left: pageLeft(t), behavior: 'instant' });
 }
+let rest = null;
+function settled() {
+  const p = nearest(), real = COPIES[p];
+  if (!phone.matches || !real || Math.abs(pageLeft(p) - pager.scrollLeft) > 3) return;
+  document.getElementById(real).scrollTop = 0; pager.scrollTo({ left: pageLeft(real), behavior: 'instant' });
+}
 pager.addEventListener('scroll', () => {
   if (!phone.matches) return;
-  const t = TABS.reduce((best, x) => (Math.abs(pageLeft(x) - pager.scrollLeft) < Math.abs(pageLeft(best) - pager.scrollLeft) ? x : best));
+  const p = nearest(), t = COPIES[p] || p;
   if (t !== document.body.dataset.tab) { document.body.dataset.tab = t; localStorage.setItem('tally.tab', t); }
+  clearTimeout(rest); rest = setTimeout(settled, 120);
 }, { passive: true });
+pager.addEventListener('scrollend', settled);
 addEventListener('resize', () => setTab(document.body.dataset.tab));
 $('#todo-add').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -736,6 +786,7 @@ function agendaHtml(t) {
 document.body.dataset.tab = localStorage.getItem('tally.tab') || 'today';
 render();
 setTab(document.body.dataset.tab);
+fillAllSynopses();
 initSync();
 checkVersion();
 // An installed app can stay open in the background for days. Whenever it comes back into view, check whether
