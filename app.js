@@ -454,7 +454,6 @@ function openDialog(kind, id) {
     <label class="field"><span>Author (optional)</span><input name="author" maxlength="120" value="${esc(d.author)}"></label>
     <div class="field"><button type="button" class="btn ghost" data-a="booklook">Find the cover</button><div id="book-results"></div></div>
     <label class="field"><span>Shelf</span><select name="status">${Object.entries(SHELVES).map(([k, v]) => `<option value="${k}" ${(d.status || 'reading') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-    <label class="field"><span>Finished on (for books you have read)</span><input name="finished" type="date" value="${esc(d.finished)}"></label>
     <label class="field"><span>Rating</span><select name="rating"><option value="0">No rating</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${d.rating === n ? 'selected' : ''}>${'★'.repeat(n)}</option>`).join('')}</select></label>
     <div class="field"><span>Synopsis</span><textarea name="synopsis" maxlength="3000" placeholder="Looked up automatically when you save. You can also type or change it.">${esc(d.synopsis)}</textarea>
       <button type="button" class="btn ghost" data-a="booksyn">Look up the synopsis</button> <span id="syn-status" class="hint"></span></div>
@@ -501,7 +500,8 @@ form.addEventListener('submit', (e) => {
   } else if (kind === 'book') {
     const status = SHELVES[f.get('status')] ? f.get('status') : 'reading', cover = f.get('cover').trim();
     const bid = id || 'book:' + uid();
-    put('book', bid, { ...old, title: f.get('title').trim(), author: f.get('author').trim(), status, finished: status === 'read' ? f.get('finished') || old.finished || today() : '',
+    put('book', bid, { ...old, title: f.get('title').trim(), author: f.get('author').trim(), status, finished: status === 'read' ? old.finished || today() : '', // kept unseen, for the yearly count and "Newest first"
+     
       rating: Number(f.get('rating')) || 0, synopsis: f.get('synopsis').trim(), notes: f.get('notes').trim(), cover: /^https:\/\//.test(cover) ? cover : '', added: old.added || today() });
     fillSynopsis(bid);
   } else if (kind === 'habit') {
